@@ -86,6 +86,7 @@ export class AVRRunner {
     updatePhysics: (() => void) | null = null;
     timers: AVRTimer[] = [];
     running: boolean = false;
+    paused: boolean = false;
     pinStates: Record<string, boolean> = {};
     currentWires: any[] = [];
     instances: Map<string, BaseComponent> = new Map();
@@ -275,7 +276,7 @@ export class AVRRunner {
 
         // 60FPS sync
         this.statusInterval = setInterval(() => {
-            if (this.running && this.cpu) {
+            if (this.running && !this.paused && this.cpu) {
                 const msg: any = { type: 'state' };
 
                 if (this.pinsChanged) {
@@ -500,8 +501,20 @@ export class AVRRunner {
         });
     }
 
+    pause() {
+        this.paused = true;
+    }
+
+    resume() {
+        if (this.paused) {
+            this.paused = false;
+            this.lastTime = performance.now();
+            this.runLoop();
+        }
+    }
+
     private runLoop = () => {
-        if (!this.running || !this.cpu) return;
+        if (!this.running || this.paused || !this.cpu) return;
 
         const now = performance.now();
         const deltaTime = now - this.lastTime;

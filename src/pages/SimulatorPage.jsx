@@ -1,8 +1,8 @@
-import React, { useState, useRef, useEffect, useCallback, useMemo } from 'react'
+import React, { useState, useRef, useEffect, useCallback, useMemo, startTransition, useDeferredValue } from 'react'
 import { useNavigate } from 'react-router-dom'
 import axios from 'axios'
 import { useAuth } from '../context/AuthContext.jsx'
-import { compileCode, fetchInstalledLibraries, searchLibraries, installLibrary, submitCustomComponent, fetchInstalledComponentsWithFiles } from '../services/simulatorService.js'
+import { compileCode, fetchInstalledLibraries, searchLibraries, installLibrary, submitCustomComponent, fetchInstalledComponentsWithFiles, uploadZipLibrary } from '../services/simulatorService.js'
 import { getCachedHex, setCachedHex, enqueueComponent, getQueuedComponents, dequeueComponent } from '../services/offlineCache.js'
 import { saveProject, loadProject, listProjects, deleteProject, renameProject, generateProjectId, formatProjectDate } from '../services/projectStore.js'
 import html2canvas from 'html2canvas'
@@ -17,8 +17,7 @@ import Prism from 'prismjs/components/prism-core';
 import 'prismjs/components/prism-clike';
 import 'prismjs/components/prism-c';
 import 'prismjs/components/prism-cpp';
-// Import a Prism theme (or we can inject our own CSS wrapper)
-import 'prismjs/themes/prism-tomorrow.css';
+// Prism token CSS is injected via index.css (theme-aware, follows dark/light mode)
 
 // Build Catalog & UI Registry dynamically from local backend imports
 const COMPONENT_REGISTRY = {};
@@ -192,16 +191,16 @@ function wireColor(pinLabel) {
 
 // ── Palette group visual helpers ─────────────────────────────────────────────
 const GROUP_ICON_SVG = {
-  'Boards':    (c) => <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke={c} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="2" y="2" width="20" height="20" rx="2"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="18" x2="8" y2="22"/><line x1="16" y1="18" x2="16" y2="22"/><line x1="2" y1="8" x2="6" y2="8"/><line x1="2" y1="16" x2="6" y2="16"/><line x1="18" y1="8" x2="22" y2="8"/><line x1="18" y1="16" x2="22" y2="16"/><rect x="8" y="8" width="8" height="8" rx="1" fill={c} fillOpacity="0.2"/></svg>,
-  'Outputs':   (c) => <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke={c} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="10" r="5"/><path d="M12 15v4M9 19h6M8.5 7.5A5 5 0 0 1 12 5"/></svg>,
-  'Inputs':    (c) => <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke={c} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="6" y="10" width="12" height="8" rx="2"/><circle cx="12" cy="10" r="2" fill={c} fillOpacity="0.3"/><line x1="12" y1="2" x2="12" y2="8"/><line x1="4" y1="18" x2="6" y2="18"/><line x1="18" y1="18" x2="20" y2="18"/></svg>,
-  'Passives':  (c) => <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke={c} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><line x1="2" y1="12" x2="6" y2="12"/><rect x="6" y="8" width="12" height="8" rx="1"/><line x1="18" y1="12" x2="22" y2="12"/></svg>,
-  'Power':     (c) => <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke={c} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><line x1="12" y1="2" x2="12" y2="12"/><path d="M7.5 5A8 8 0 1 0 16.5 5"/></svg>,
-  'Actuators': (c) => <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke={c} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M4.22 4.22l2.12 2.12M17.66 17.66l2.12 2.12M2 12h3M19 12h3M4.22 19.78l2.12-2.12M17.66 6.34l2.12-2.12"/></svg>,
-  'Memory':    (c) => <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke={c} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="4" y="5" width="16" height="14" rx="2"/><line x1="8" y1="5" x2="8" y2="19"/><line x1="12" y1="5" x2="12" y2="19"/><line x1="16" y1="5" x2="16" y2="19"/></svg>,
-  'Displays':  (c) => <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke={c} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="2" y="4" width="20" height="14" rx="2"/><line x1="8" y1="22" x2="16" y2="22"/><line x1="12" y1="18" x2="12" y2="22"/></svg>,
-  'Sensors':   (c) => <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke={c} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M5.5 5.5A11 11 0 0 0 5.5 18.5M18.5 5.5A11 11 0 0 1 18.5 18.5M8.5 8.5A6 6 0 0 0 8.5 15.5M15.5 8.5A6 6 0 0 1 15.5 15.5"/><circle cx="12" cy="12" r="1.5" fill={c}/></svg>,
-  'Logic':     (c) => <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke={c} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M4 8h8c3.3 0 6 2.7 6 6s-2.7 6-6 6H4z"/><line x1="4" y1="4" x2="4" y2="20"/><line x1="2" y1="11" x2="4" y2="11"/><line x1="2" y1="17" x2="4" y2="17"/><line x1="18" y1="14" x2="22" y2="14"/></svg>,
+  'Boards': (c) => <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke={c} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="2" y="2" width="20" height="20" rx="2" /><line x1="8" y1="2" x2="8" y2="6" /><line x1="16" y1="2" x2="16" y2="6" /><line x1="8" y1="18" x2="8" y2="22" /><line x1="16" y1="18" x2="16" y2="22" /><line x1="2" y1="8" x2="6" y2="8" /><line x1="2" y1="16" x2="6" y2="16" /><line x1="18" y1="8" x2="22" y2="8" /><line x1="18" y1="16" x2="22" y2="16" /><rect x="8" y="8" width="8" height="8" rx="1" fill={c} fillOpacity="0.2" /></svg>,
+  'Outputs': (c) => <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke={c} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="10" r="5" /><path d="M12 15v4M9 19h6M8.5 7.5A5 5 0 0 1 12 5" /></svg>,
+  'Inputs': (c) => <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke={c} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="6" y="10" width="12" height="8" rx="2" /><circle cx="12" cy="10" r="2" fill={c} fillOpacity="0.3" /><line x1="12" y1="2" x2="12" y2="8" /><line x1="4" y1="18" x2="6" y2="18" /><line x1="18" y1="18" x2="20" y2="18" /></svg>,
+  'Passives': (c) => <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke={c} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><line x1="2" y1="12" x2="6" y2="12" /><rect x="6" y="8" width="12" height="8" rx="1" /><line x1="18" y1="12" x2="22" y2="12" /></svg>,
+  'Power': (c) => <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke={c} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><line x1="12" y1="2" x2="12" y2="12" /><path d="M7.5 5A8 8 0 1 0 16.5 5" /></svg>,
+  'Actuators': (c) => <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke={c} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="3" /><path d="M12 2v3M12 19v3M4.22 4.22l2.12 2.12M17.66 17.66l2.12 2.12M2 12h3M19 12h3M4.22 19.78l2.12-2.12M17.66 6.34l2.12-2.12" /></svg>,
+  'Memory': (c) => <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke={c} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="4" y="5" width="16" height="14" rx="2" /><line x1="8" y1="5" x2="8" y2="19" /><line x1="12" y1="5" x2="12" y2="19" /><line x1="16" y1="5" x2="16" y2="19" /></svg>,
+  'Displays': (c) => <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke={c} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="2" y="4" width="20" height="14" rx="2" /><line x1="8" y1="22" x2="16" y2="22" /><line x1="12" y1="18" x2="12" y2="22" /></svg>,
+  'Sensors': (c) => <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke={c} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M5.5 5.5A11 11 0 0 0 5.5 18.5M18.5 5.5A11 11 0 0 1 18.5 18.5M8.5 8.5A6 6 0 0 0 8.5 15.5M15.5 8.5A6 6 0 0 1 15.5 15.5" /><circle cx="12" cy="12" r="1.5" fill={c} /></svg>,
+  'Logic': (c) => <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke={c} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M4 8h8c3.3 0 6 2.7 6 6s-2.7 6-6 6H4z" /><line x1="4" y1="4" x2="4" y2="20" /><line x1="2" y1="11" x2="4" y2="11" /><line x1="2" y1="17" x2="4" y2="17" /><line x1="18" y1="14" x2="22" y2="14" /></svg>,
 };
 const GROUP_COLORS = {
   'Boards': '#6366f1', 'Outputs': '#22c55e', 'Inputs': '#3b82f6',
@@ -210,7 +209,7 @@ const GROUP_COLORS = {
 };
 
 export default function SimulatorPage() {
-  const { isAuthenticated, user } = useAuth()
+  const { isAuthenticated, user, logout, isAdminAuthenticated } = useAuth()
   const navigate = useNavigate()
 
   // Theme Logic — defaults to light mode
@@ -222,15 +221,19 @@ export default function SimulatorPage() {
 
   const toggleTheme = () => {
     const newTheme = theme === 'dark' ? 'light' : 'dark'
-    setTheme(newTheme)
+    // Apply CSS variables immediately (sync) so the visual change is instant
     document.documentElement.setAttribute('data-theme', newTheme)
+    // Defer React state update so it doesn't block the paint
+    startTransition(() => setTheme(newTheme))
   }
 
-  const [, setCustomCatalogCounter] = useState(0); // Trigger palette re-render on injection
+  const [customCatalogCounter, setCustomCatalogCounter] = useState(0); // Trigger palette re-render on injection
   const [previewBanner, setPreviewBanner] = useState(null); // { id, label } — set when opened from admin "Test in Simulator"
   const [components, setComponents] = useState([])
   const [wires, setWires] = useState([])
   const [paletteSearch, setPaletteSearch] = useState('')
+  const [paletteGroupFilter, setPaletteGroupFilter] = useState(null) // null = all groups, string = specific group
+  const [showPaletteGroupDropdown, setShowPaletteGroupDropdown] = useState(false)
   const [showGuestBanner, setShowGuestBanner] = useState(true)
   const [history, setHistory] = useState({ past: [], future: [] })
   const [selected, setSelected] = useState(null)   // comp or wire id
@@ -243,9 +246,9 @@ export default function SimulatorPage() {
   const segDragRef = useRef(null)
   const [hoveredPin, setHoveredPin] = useState(null)
   const [board, setBoard] = useState('arduino_uno')
-  const [codeTab, setCodeTab] = useState('code')
+  const [codeTab, setCodeTab] = useState('console')
   const [code, setCode] = useState('void setup() {\n  pinMode(13, OUTPUT);\n}\n\nvoid loop() {\n  digitalWrite(13, HIGH);\n  delay(1000);\n  digitalWrite(13, LOW);\n  delay(1000);\n}\n')
-  const [isPanelOpen, setIsPanelOpen] = useState(true)
+  const [isPanelOpen, setIsPanelOpen] = useState(false)
   const [panelWidth, setPanelWidth] = useState(400)
   const [isDragging, setIsDragging] = useState(false)
   const [isPaletteHovered, setIsPaletteHovered] = useState(false)
@@ -289,6 +292,7 @@ export default function SimulatorPage() {
   const [neopixelData, setNeopixelData] = useState({})
   const [oopStates, setOopStates] = useState({});
   const [serialHistory, setSerialHistory] = useState([]);
+  const [consoleHistory, setConsoleHistory] = useState([]); // Build/system logs (separated from Arduino serial)
   const [serialInput, setSerialInput] = useState('');
   const [serialPaused, setSerialPaused] = useState(false);
   const serialOutputRef = useRef(null);
@@ -335,6 +339,35 @@ export default function SimulatorPage() {
   const projectsDropdownRef = useRef(null);
   const backupRestoreInputRef = useRef(null);
 
+  // ── New toolbar state ────────────────────────────────────────────────────────
+  const [showFileMenu, setShowFileMenu] = useState(false);
+  const [showToolMenu, setShowToolMenu] = useState(false);
+  const [showHelpMenu, setShowHelpMenu] = useState(false);
+  const [renamingFileName, setRenamingFileName] = useState(false);
+  const [fileNameInput, setFileNameInput] = useState('');
+  const [activeView, setActiveView] = useState('canvas'); // 'canvas' | 'code'
+  // ── Code mode state ──────────────────────────────────────────────────────────
+  const [codeFiles, setCodeFiles] = useState([{ id: 'main', name: 'sketch.ino' }]);
+  const [codeFilesContent, setCodeFilesContent] = useState({ main: '' }); // keyed by fileId
+  const [activeCodeFileId, setActiveCodeFileId] = useState('main');
+  const [activeDiagramView, setActiveDiagramView] = useState(false); // true when diagram.json virtual file is selected
+  const [codeLeftPanel, setCodeLeftPanel] = useState('file'); // 'file' | 'library'
+  const [fileTabMenu, setFileTabMenu] = useState(null); // { fileId, x, y }
+  const [renamingCodeFile, setRenamingCodeFile] = useState(null); // fileId
+  const [codeFileRenameInput, setCodeFileRenameInput] = useState('');
+  // ── Panel mouse-glow (hover spotlight) ──────────────────────────────────────
+  const [showProjectsSidebar, setShowProjectsSidebar] = useState(false);
+  const [projectsSidebarTab, setProjectsSidebarTab] = useState('projects'); // 'favourites' | 'projects' | 'custom' | 'settings'
+  const [favouriteProjectIds, setFavouriteProjectIds] = useState(() => {
+    try { return JSON.parse(localStorage.getItem('ohw_favourite_projects') || '[]'); } catch { return []; }
+  });
+  const [showShareModal, setShowShareModal] = useState(false);
+  const [projContextMenu, setProjContextMenu] = useState(null); // { proj, x, y }
+  const codeFileUploadRef = useRef(null);
+  const fileMenuRef = useRef(null);
+  const toolMenuRef = useRef(null);
+  const helpMenuRef = useRef(null);
+
   const handleUploadZip = async (event) => {
     const file = event.target.files[0];
     if (!file) return;
@@ -353,7 +386,14 @@ export default function SimulatorPage() {
         }
       }
       if (!manifestStr || !uiStr || !logicStr || !validationStr || !indexStr) {
-        alert('Error: Zip must contain manifest.json, ui.tsx, logic.ts, validation.ts, and index.ts');
+        const missing = [
+          !manifestStr && 'manifest.json',
+          !uiStr && 'ui.tsx / ui.jsx',
+          !logicStr && 'logic.ts / logic.js',
+          !validationStr && 'validation.ts / validation.js',
+          !indexStr && 'index.ts / index.js',
+        ].filter(Boolean).join(', ');
+        addConsoleLog(`[ZIP] ⛔ Missing required files: ${missing}`, 'error');
         return;
       }
       const manifest = JSON.parse(manifestStr);
@@ -378,49 +418,62 @@ export default function SimulatorPage() {
       const transpileLogic = Babel.transform(logicStr, { filename: 'logic.ts', presets: ['typescript', 'env'] }).code;
 
       const exportsUI = {};
-      const evalUI = new Function('exports', 'require', 'React', transpileUI);
-      evalUI(exportsUI, (mod) => {
+      const requireShim = (mod) => {
         if (mod === 'react') return React;
-        return null;
-      }, React);
+        // Return a harmless proxy for unknown modules to prevent null-access crashes
+        const noopProxy = new Proxy({}, { get: () => () => null });
+        return noopProxy;
+      };
+      const evalUI = new Function('exports', 'require', 'React', transpileUI);
+      evalUI(exportsUI, requireShim, React);
 
-      const uiComponent = exportsUI[Object.keys(exportsUI).find(k => k.toLowerCase().endsWith('ui'))] || exportsUI[Object.keys(exportsUI)[0]] || exportsUI.default;
-      const contextMenu = exportsUI[Object.keys(exportsUI).find(k => k.toLowerCase().includes('contextmenu'))];
+      // Extract the main UI component (name ends with 'UI'), then context menu, then first export
+      const uiKeys = Object.keys(exportsUI).filter(k => typeof exportsUI[k] === 'function' || typeof exportsUI[k] === 'object');
+      const uiComponent = exportsUI[uiKeys.find(k => k.toLowerCase().endsWith('ui'))] || exportsUI[uiKeys[0]] || exportsUI.default;
+      const contextMenu = exportsUI[uiKeys.find(k => k.toLowerCase().includes('contextmenu'))];
 
-      if (uiComponent) {
-        const newCatItem = { ...manifest };
-        delete newCatItem.pins;
-        delete newCatItem.group;
+      if (!uiComponent || typeof uiComponent !== 'function') {
+        addConsoleLog(`[ZIP] ⛔ Could not extract a valid UI component from ui.tsx. Make sure your component is exported and named ending with 'UI' (e.g. MyWidgetUI).`, 'error');
+        return;
+      }
 
-        let group = LOCAL_CATALOG.find(g => g.group === manifest.group);
-        if (!group) {
-          group = { group: manifest.group, items: [] };
-          LOCAL_CATALOG.push(group);
-        }
-        group.items = group.items.filter(i => i.type !== manifest.type);
-        group.items.push(newCatItem);
+      const newCatItem = { ...manifest };
+      delete newCatItem.pins;
+      delete newCatItem.group;
 
-        COMPONENT_REGISTRY[manifest.type] = {
-          manifest,
-          UI: uiComponent,
-          ContextMenu: contextMenu,
-          contextMenuDuringRun: !!(exportsUI.contextMenuDuringRun || manifest.contextMenuDuringRun),
-          contextMenuOnlyDuringRun: !!(exportsUI.contextMenuOnlyDuringRun || manifest.contextMenuOnlyDuringRun),
-          logicCode: transpileLogic,
-          ...(docHtml ? { doc: docHtml } : {})
-        };
-        if (manifest.pins) {
-          LOCAL_PIN_DEFS[manifest.type] = manifest.pins;
-        }
-        setCustomCatalogCounter(c => c + 1);
-        if (submitted) {
-          alert(`Successfully submitted to admin AND injected ${manifest.label} into your local Sandbox Memory!`);
-        } else if (offlineQueued) {
-          alert(`You are offline. "${manifest.label}" has been injected locally and will be submitted to the admin automatically when you reconnect.`);
-        }
+      // Find the catalog group — case-insensitive match first, then create new if not found
+      let group = LOCAL_CATALOG.find(g => g.group.toLowerCase() === manifest.group?.toLowerCase());
+      if (!group) {
+        // Capitalize first letter for display consistency
+        const groupName = manifest.group ? manifest.group.charAt(0).toUpperCase() + manifest.group.slice(1) : 'Custom';
+        group = { group: groupName, items: [] };
+        LOCAL_CATALOG.push(group);
+      }
+      group.items = group.items.filter(i => i.type !== manifest.type);
+      group.items.push(newCatItem);
+
+      COMPONENT_REGISTRY[manifest.type] = {
+        manifest,
+        UI: uiComponent,
+        ContextMenu: contextMenu || null,
+        contextMenuDuringRun: !!(exportsUI.contextMenuDuringRun || manifest.contextMenuDuringRun),
+        contextMenuOnlyDuringRun: !!(exportsUI.contextMenuOnlyDuringRun || manifest.contextMenuOnlyDuringRun),
+        logicCode: transpileLogic,
+        ...(docHtml ? { doc: docHtml } : {})
+      };
+      if (manifest.pins) {
+        LOCAL_PIN_DEFS[manifest.type] = manifest.pins;
+      }
+      setCustomCatalogCounter(c => c + 1);
+      if (submitted) {
+        addConsoleLog(`[ZIP] ✅ Component "${manifest.label}" submitted to server and injected locally.`, 'success');
+      } else if (offlineQueued) {
+        addConsoleLog(`[ZIP] 📡 Offline — "${manifest.label}" injected locally, will auto-submit when reconnected.`, 'sys');
+      } else {
+        addConsoleLog(`[ZIP] ✅ Component "${manifest.label}" injected locally.`, 'success');
       }
     } catch (e) {
-      alert(`Error processing ZIP: ${e.message}`);
+      addConsoleLog(`[ZIP] ⛔ Error processing ZIP: ${e.message}`, 'error');
     }
     event.target.value = '';
   };
@@ -432,6 +485,10 @@ export default function SimulatorPage() {
   const [isSearchingLib, setIsSearchingLib] = useState(false)
   const [installingLib, setInstallingLib] = useState(null)
   const [libMessage, setLibMessage] = useState(null)
+  const [customLibs, setCustomLibs] = useState([]) // [{ libId, libName }] for zip-uploaded libs
+  const [isUploadingZipLib, setIsUploadingZipLib] = useState(false)
+  const [includedLibraries, setIncludedLibraries] = useState([]) // names of libraries included in this session
+  const zipLibInputRef = useRef(null)
 
   const loadLibraries = async () => {
     try {
@@ -485,12 +542,23 @@ export default function SimulatorPage() {
       if (projects.length === 0) return;
       const latest = projects[0]; // already sorted newest-first
       setBoard(latest.board || 'arduino_uno');
-      setCode(latest.code || '');
       setComponents(latest.components || []);
       setWires(latest.connections || []);
       setCurrentProjectId(latest.id);
       currentProjectIdRef.current = latest.id;
       setCurrentProjectName(latest.name || 'Untitled');
+      // Restore multi-file state if saved, otherwise fall back to single code field
+      if (latest.codeFiles && latest.codeFilesContent) {
+        const files = latest.codeFiles;
+        const content = latest.codeFilesContent;
+        const activeId = latest.activeCodeFileId || files[0]?.id || 'main';
+        setCodeFiles(files);
+        setCodeFilesContent(content);
+        setActiveCodeFileId(activeId);
+        setCode(content[activeId] || '');
+      } else {
+        setCode(latest.code || '');
+      }
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -509,6 +577,8 @@ export default function SimulatorPage() {
         currentProjectIdRef.current = id;
         setCurrentProjectId(id);
       }
+      // Flush current editor content into the full content map before saving
+      const allContent = { ...codeFilesContent, [activeCodeFileId]: code };
       await saveProject({
         id,
         name: currentProjectName || 'Untitled',
@@ -516,15 +586,26 @@ export default function SimulatorPage() {
         components,
         connections: wires,
         code,
+        codeFiles,
+        codeFilesContent: allContent,
+        activeCodeFileId,
         owner,
       });
     }, 2500);
 
     return () => clearTimeout(autoSaveTimerRef.current);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [components, wires, code, board]);
+  }, [components, wires, code, board, codeFiles]);
 
   useEffect(() => { canvasZoomRef.current = canvasZoom; }, [canvasZoom]);
+  // ── Sync includedLibraries from libraries.txt whenever files change ──────
+  useEffect(() => {
+    const libFile = codeFiles.find(f => f.name === 'libraries.txt');
+    if (!libFile) { setIncludedLibraries([]); return; }
+    const content = activeCodeFileId === libFile.id ? code : (codeFilesContent[libFile.id] || '');
+    setIncludedLibraries(content.split('\n').map(l => l.trim()).filter(Boolean));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [codeFiles, codeFilesContent]);
   useEffect(() => { canvasOffsetRef.current = canvasOffset; }, [canvasOffset]);
   useEffect(() => { isCanvasLockedRef.current = isCanvasLocked; }, [isCanvasLocked]);
   useEffect(() => { segDragRef.current = segDrag; }, [segDrag]);
@@ -559,6 +640,27 @@ export default function SimulatorPage() {
     return () => document.removeEventListener('mousedown', handler);
   }, [showProjectsDropdown]);
 
+  // Toolbar menus: close when clicking outside
+  useEffect(() => {
+    if (!showFileMenu && !showToolMenu && !showHelpMenu) return;
+    const handler = (e) => {
+      if (fileMenuRef.current && !fileMenuRef.current.contains(e.target)) setShowFileMenu(false);
+      if (toolMenuRef.current && !toolMenuRef.current.contains(e.target)) setShowToolMenu(false);
+      if (helpMenuRef.current && !helpMenuRef.current.contains(e.target)) setShowHelpMenu(false);
+    };
+    document.addEventListener('mousedown', handler);
+    return () => document.removeEventListener('mousedown', handler);
+  }, [showFileMenu, showToolMenu, showHelpMenu]);
+
+  // Persist favourite projects
+  useEffect(() => {
+    localStorage.setItem('ohw_favourite_projects', JSON.stringify(favouriteProjectIds));
+  }, [favouriteProjectIds]);
+
+  const toggleFavourite = (id) => {
+    setFavouriteProjectIds(prev => prev.includes(id) ? prev.filter(x => x !== id) : [...prev, id]);
+  };
+
   // Fullscreen sync
   useEffect(() => {
     const onChange = () => setIsFullscreen(!!document.fullscreenElement);
@@ -574,19 +676,19 @@ export default function SimulatorPage() {
     }
   };
 
-  // ── Admin Preview: inject a pending component passed via sessionStorage ──────
+  // ── Admin Preview: inject a pending component passed via localStorage ──────
   // When admin clicks "Test in Simulator", AdminPage stores the component in
-  // sessionStorage and opens /simulator in a new tab. This effect picks it up,
+  // localStorage and opens /simulator in a new tab. This effect picks it up,
   // transpiles + injects it into the local registry (browser memory only),
   // and shows a banner so the admin knows it's in preview mode.
   useEffect(() => {
-    const previewKey = sessionStorage.getItem('pendingPreviewKey');
+    const previewKey = localStorage.getItem('pendingPreviewKey');
     if (!previewKey) return;
 
-    const raw = sessionStorage.getItem(previewKey);
+    const raw = localStorage.getItem(previewKey);
     // Clean up immediately so a manual refresh doesn't re-inject
-    sessionStorage.removeItem(previewKey);
-    sessionStorage.removeItem('pendingPreviewKey');
+    localStorage.removeItem(previewKey);
+    localStorage.removeItem('pendingPreviewKey');
     if (!raw) return;
 
     try {
@@ -773,6 +875,59 @@ export default function SimulatorPage() {
     }
   };
 
+  // Add a library name to libraries.txt (creates the file if it doesn't exist)
+  const handleIncludeLibrary = (libName) => {
+    const LIB_FILE_ID = 'lib_txt_managed';
+    const existing = codeFiles.find(f => f.name === 'libraries.txt');
+    if (!existing) {
+      setCodeFiles(prev => [...prev, { id: LIB_FILE_ID, name: 'libraries.txt' }]);
+      setCodeFilesContent(prev => ({ ...prev, [LIB_FILE_ID]: libName + '\n' }));
+    } else {
+      setCodeFilesContent(prev => {
+        const current = prev[existing.id] || '';
+        const lines = current.split('\n').map(l => l.trim()).filter(Boolean);
+        if (lines.includes(libName)) return prev; // already listed
+        return { ...prev, [existing.id]: lines.join('\n') + '\n' + libName + '\n' };
+      });
+    }
+    setIncludedLibraries(prev => prev.includes(libName) ? prev : [...prev, libName]);
+    addConsoleLog(`[Lib] Added "${libName}" to libraries.txt`, 'success');
+    setActiveView('code');
+  };
+
+  // Remove a library name from libraries.txt and the included list
+  const handleUnincludeLibrary = (libName) => {
+    const existing = codeFiles.find(f => f.name === 'libraries.txt');
+    if (existing) {
+      setCodeFilesContent(prev => {
+        const current = prev[existing.id] || '';
+        const lines = current.split('\n').map(l => l.trim()).filter(Boolean).filter(l => l !== libName);
+        return { ...prev, [existing.id]: lines.join('\n') + (lines.length ? '\n' : '') };
+      });
+    }
+    setIncludedLibraries(prev => prev.filter(l => l !== libName));
+    addConsoleLog(`[Lib] Removed "${libName}" from libraries.txt`, 'sys');
+  };
+
+  // Upload a custom Arduino library as an isolated zip
+  const handleZipLibraryUpload = async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setIsUploadingZipLib(true);
+    setLibMessage(null);
+    try {
+      const result = await uploadZipLibrary(file);
+      setCustomLibs(prev => [...prev, { libId: result.libId, libName: result.libName }]);
+      setLibMessage({ type: 'success', text: `Custom library "${result.libName}" uploaded and ready.` });
+      lastCompiledRef.current = null; // invalidate compile cache
+    } catch (err) {
+      setLibMessage({ type: 'error', text: 'Failed to upload zip library.' });
+    } finally {
+      setIsUploadingZipLib(false);
+      if (zipLibInputRef.current) zipLibInputRef.current.value = '';
+    }
+  };
+
   // ── Handle Panel Resize ──────────────────────────────────────────────────────
   const onMouseDownResize = useCallback((e) => {
     e.preventDefault();
@@ -804,6 +959,17 @@ export default function SimulatorPage() {
     return () => document.removeEventListener('mousedown', close);
   }, [paletteContextMenu]);
 
+  // ── Close palette group filter dropdown on outside click ──────────────────
+  useEffect(() => {
+    if (!showPaletteGroupDropdown) return;
+    const close = (e) => {
+      // Only close if not clicking the filter button itself
+      if (!e.target.closest('[data-palette-filter]')) setShowPaletteGroupDropdown(false);
+    };
+    document.addEventListener('mousedown', close);
+    return () => document.removeEventListener('mousedown', close);
+  }, [showPaletteGroupDropdown]);
+
   // ── Load Wokwi bundle ───────────────────────────────────────────────────────
   useEffect(() => {
     if (!customElements.get('wokwi-7segment') && !document.getElementById('wokwi-bundle')) {
@@ -824,6 +990,27 @@ export default function SimulatorPage() {
   // ── Load Catalog on Mount ────────────────────────────────────────────────────
   const CATALOG = LOCAL_CATALOG;
   const PIN_DEFS = LOCAL_PIN_DEFS;
+
+  // Memoize filtered catalog groups for INP performance
+  const deferredPaletteSearch = useDeferredValue(paletteSearch);
+  const filteredCatalog = useMemo(() => {
+    const searchLower = deferredPaletteSearch.toLowerCase();
+    return CATALOG
+      .filter(group => !paletteGroupFilter || group.group === paletteGroupFilter)
+      .map(group => {
+        const filteredItems = group.items.filter(item =>
+          !searchLower ||
+          item.label.toLowerCase().includes(searchLower) ||
+          item.type.toLowerCase().includes(searchLower)
+        );
+        return filteredItems.length > 0 ? { ...group, items: filteredItems } : null;
+      })
+      .filter(Boolean);
+    // customCatalogCounter is intentionally included to force re-compute when new components are injected via ZIP
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [deferredPaletteSearch, paletteGroupFilter, customCatalogCounter]);
+
+  const allGroups = useMemo(() => CATALOG.map(g => g.group), [customCatalogCounter]);
 
   // ── Static component descriptions ────────────────────────────────────────────
   const COMPONENT_DESCRIPTIONS = {
@@ -1136,7 +1323,7 @@ export default function SimulatorPage() {
     setFavoriteComponents(prev => {
       const next = new Set(prev);
       if (next.has(type)) next.delete(type); else next.add(type);
-      try { localStorage.setItem('openhw_fav_components', JSON.stringify([...next])); } catch {}
+      try { localStorage.setItem('openhw_fav_components', JSON.stringify([...next])); } catch { }
       return next;
     });
   }, []);
@@ -1442,7 +1629,8 @@ export default function SimulatorPage() {
     }
     setCurrentProjectName(name);
     clearTimeout(autoSaveTimerRef.current);
-    await saveProject({ id, name, board, components, connections: wires, code, owner });
+    const allContent = { ...codeFilesContent, [activeCodeFileId]: code };
+    await saveProject({ id, name, board, components, connections: wires, code, codeFiles, codeFilesContent: allContent, activeCodeFileId, owner });
     setShowSaveDialog(false);
   };
 
@@ -1456,7 +1644,12 @@ export default function SimulatorPage() {
     setCurrentProjectId(id);
     setCurrentProjectName('Untitled');
     setBoard('arduino_uno');
-    setCode('void setup() {\n  pinMode(13, OUTPUT);\n}\n\nvoid loop() {\n  digitalWrite(13, HIGH);\n  delay(1000);\n  digitalWrite(13, LOW);\n  delay(1000);\n}\n');
+    const DEFAULT_SKETCH = 'void setup() {\n  pinMode(13, OUTPUT);\n}\n\nvoid loop() {\n  digitalWrite(13, HIGH);\n  delay(1000);\n  digitalWrite(13, LOW);\n  delay(1000);\n}\n';
+    setCode(DEFAULT_SKETCH);
+    setCodeFiles([{ id: 'main', name: 'sketch.ino' }]);
+    setCodeFilesContent({ main: DEFAULT_SKETCH });
+    setActiveCodeFileId('main');
+    setActiveDiagramView(false);
     setComponents([]);
     setWires([]);
     setHistory({ past: [], future: [] });
@@ -1467,7 +1660,6 @@ export default function SimulatorPage() {
   const handleLoadProject = (proj) => {
     if (isRunning) return;
     setBoard(proj.board || 'arduino_uno');
-    setCode(proj.code || '');
     setComponents(proj.components || []);
     setWires(proj.connections || []);
     setCurrentProjectId(proj.id);
@@ -1476,6 +1668,24 @@ export default function SimulatorPage() {
     setHistory({ past: [], future: [] });
     lastCompiledRef.current = null;
     setShowProjectsDropdown(false);
+    setActiveDiagramView(false);
+    // Restore multi-file state if saved, otherwise treat as legacy single-file project
+    if (proj.codeFiles && proj.codeFilesContent) {
+      const files = proj.codeFiles;
+      const content = proj.codeFilesContent;
+      const activeId = proj.activeCodeFileId || files[0]?.id || 'main';
+      setCodeFiles(files);
+      setCodeFilesContent(content);
+      setActiveCodeFileId(activeId);
+      setCode(content[activeId] || '');
+    } else {
+      const DEFAULT_ID = 'main';
+      const legacyCode = proj.code || '';
+      setCodeFiles([{ id: DEFAULT_ID, name: 'sketch.ino' }]);
+      setCodeFilesContent({ [DEFAULT_ID]: legacyCode });
+      setActiveCodeFileId(DEFAULT_ID);
+      setCode(legacyCode);
+    }
   };
 
   /** Delete a project from the My Projects modal. */
@@ -1508,41 +1718,250 @@ export default function SimulatorPage() {
   // ─── Backup / Restore ──────────────────────────────────────────────────────
   const handleBackupWorkflow = async () => {
     const zip = new JSZip();
-    const data = { name: currentProjectName, board, components, connections: wires, code, exportedAt: new Date().toISOString() };
-    zip.file('workflow.json', JSON.stringify(data, null, 2));
+    const owner = getOwner();
+    const allProjects = await listProjects(owner);
+    const currentId = currentProjectIdRef.current;
+    // Flush current editor content before packing
+    const allContent = { ...codeFilesContent, [activeCodeFileId]: code };
+
+    const packProject = (folder, projName, projBoard, projComps, projWires, projCodeFiles, projContent) => {
+      const codeFolder = folder.folder('code');
+      for (const f of projCodeFiles) {
+        if (f.name !== 'libraries.txt') {
+          codeFolder.file(f.name, projContent[f.id] || '');
+        }
+      }
+      const libFile = projCodeFiles.find(f => f.name === 'libraries.txt');
+      if (libFile) folder.file('libraries.txt', projContent[libFile.id] || '');
+      folder.file('diagram.json', JSON.stringify({
+        board: projBoard,
+        components: projComps.map(c => ({
+          id: c.id, type: c.type, x: c.x, y: c.y,
+          ...(c.attrs && Object.keys(c.attrs).length > 0 ? { attrs: c.attrs } : {}),
+          ...(c.rotation ? { rotation: c.rotation } : {}),
+        })),
+        connections: projWires.map(w => ({
+          from: w.from, to: w.to,
+          ...(w.fromLabel ? { fromLabel: w.fromLabel } : {}),
+          ...(w.toLabel ? { toLabel: w.toLabel } : {}),
+          ...(w.color ? { color: w.color } : {}),
+          ...(w.waypoints?.length ? { waypoints: w.waypoints } : {}),
+        })),
+      }, null, 2));
+      folder.file('project.json', JSON.stringify({
+        name: projName,
+        board: projBoard,
+        exportedAt: new Date().toISOString(),
+        version: 2,
+      }, null, 2));
+    };
+
+    let projectsAdded = 0;
+    for (let i = 0; i < allProjects.length; i++) {
+      const proj = allProjects[i];
+      const projName = proj.name || 'Untitled';
+      const safeName = projName.replace(/[^a-z0-9_\-]/gi, '_');
+      const folder = zip.folder(`${i + 1}_${safeName}`);
+      if (proj.id === currentId) {
+        // Use in-memory state so unsaved changes are captured
+        packProject(folder, projName, board, components, wires, codeFiles, allContent);
+      } else {
+        packProject(folder, projName, proj.board || 'arduino_uno', proj.components || [], proj.connections || [],
+          proj.codeFiles || [{ id: 'main', name: 'sketch.ino' }],
+          proj.codeFilesContent || { main: proj.code || '' });
+      }
+      projectsAdded++;
+    }
+
+    // Include current project if it hasn't been saved yet (no ID in list)
+    if (!currentId || !allProjects.find(p => p.id === currentId)) {
+      const projName = currentProjectName || 'Untitled';
+      const safeName = projName.replace(/[^a-z0-9_\-]/gi, '_');
+      const folder = zip.folder(`${allProjects.length + 1}_${safeName}`);
+      packProject(folder, projName, board, components, wires, codeFiles, allContent);
+      projectsAdded++;
+    }
+
+    if (projectsAdded === 0) {
+      addConsoleLog('[Backup] No projects to backup.', 'sys');
+      return;
+    }
+
     const blob = await zip.generateAsync({ type: 'blob' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `${currentProjectName || 'workflow'}-backup.zip`;
+    a.download = `openhw-projects-backup-${new Date().toISOString().slice(0, 10)}.zip`;
     a.click();
     URL.revokeObjectURL(url);
+    addConsoleLog(`[Backup] Exported ${projectsAdded} project(s).`, 'success');
   };
+
   const handleRestoreWorkflow = async (file) => {
     if (!file) return;
     try {
       const zip = await JSZip.loadAsync(file);
-      const wf = zip.file('workflow.json');
-      if (!wf) { alert('Invalid backup: workflow.json not found.'); return; }
-      const json = JSON.parse(await wf.async('string'));
-      if ((components.length > 0 || wires.length > 0) && !window.confirm('Restore backup? Current unsaved changes will be replaced.')) return;
-      setBoard(json.board || 'arduino_uno');
-      setCode(json.code || '');
-      setComponents(json.components || []);
-      setWires(json.connections || []);
-      setCurrentProjectName(json.name || 'Untitled');
+      const allFiles = Object.keys(zip.files);
+
+      // Find ALL project.json files at depth 2 ({folder}/project.json)
+      const projectJsonPaths = allFiles.filter(
+        p => !zip.files[p].dir && p.endsWith('/project.json') && p.split('/').filter(Boolean).length === 2
+      );
+
+      if (projectJsonPaths.length === 0) {
+        // ── Legacy format (v1): workflow.json at root ──
+        const wf = zip.file('workflow.json');
+        if (!wf) { alert('Invalid backup: no projects found.'); return; }
+        if ((components.length > 0 || wires.length > 0) &&
+          !window.confirm('Restore backup? Current unsaved changes will be replaced.')) return;
+        const json = JSON.parse(await wf.async('string'));
+        setBoard(json.board || 'arduino_uno');
+        setCurrentProjectName(json.name || 'Untitled');
+        setComponents(json.components || []);
+        setWires(json.connections || []);
+        const DEFAULT_ID = 'main';
+        const legacyCode = json.code || '';
+        setCodeFiles([{ id: DEFAULT_ID, name: 'sketch.ino' }]);
+        setCodeFilesContent({ [DEFAULT_ID]: legacyCode });
+        setActiveCodeFileId(DEFAULT_ID);
+        setCode(legacyCode);
+        setActiveDiagramView(false);
+        setHistory({ past: [], future: [] });
+        lastCompiledRef.current = null;
+        return;
+      }
+
+      const projectCount = projectJsonPaths.length;
+      const confirmMsg = projectCount > 1
+        ? `This backup contains ${projectCount} projects. All will be imported into your project list. The first project will be loaded. Continue?`
+        : 'Restore backup? Current unsaved changes will be replaced.';
+      if (!window.confirm(confirmMsg)) return;
+
+      const owner = getOwner();
+
+      const parseProjectFromZip = async (projectJsonPath) => {
+        const folderPrefix = projectJsonPath.split('/')[0] + '/';
+        const meta = JSON.parse(await zip.file(projectJsonPath).async('string'));
+
+        const codePrefix = folderPrefix + 'code/';
+        const codeEntries = allFiles.filter(p => p.startsWith(codePrefix) && !zip.files[p].dir);
+        const newFiles = [];
+        const newContent = {};
+        for (const path of codeEntries) {
+          const name = path.slice(codePrefix.length);
+          if (!name) continue;
+          const id = 'file_' + Date.now() + '_' + Math.random().toString(36).slice(2);
+          const content = await zip.file(path).async('string');
+          newFiles.push({ id, name });
+          newContent[id] = content;
+        }
+
+        const libPath = folderPrefix + 'libraries.txt';
+        if (zip.file(libPath)) {
+          const libContent = await zip.file(libPath).async('string');
+          const libId = 'lib_txt_managed';
+          newFiles.push({ id: libId, name: 'libraries.txt' });
+          newContent[libId] = libContent;
+        }
+
+        if (newFiles.length === 0) {
+          newFiles.push({ id: 'main', name: 'sketch.ino' });
+          newContent['main'] = '';
+        }
+
+        let projComponents = [], projWires = [], projBoard = meta.board || 'arduino_uno';
+        const diagPath = folderPrefix + 'diagram.json';
+        if (zip.file(diagPath)) {
+          const diag = JSON.parse(await zip.file(diagPath).async('string'));
+          projComponents = diag.components || [];
+          projWires = diag.connections || [];
+          projBoard = diag.board || projBoard;
+        }
+
+        const firstId = newFiles[0].id;
+        return {
+          id: generateProjectId(),
+          name: meta.name || 'Untitled',
+          board: projBoard,
+          components: projComponents,
+          connections: projWires,
+          code: newContent[firstId] || '',
+          codeFiles: newFiles,
+          codeFilesContent: newContent,
+          activeCodeFileId: firstId,
+          owner,
+          savedAt: Date.now(),
+        };
+      };
+
+      const restoredProjects = [];
+      for (const pPath of projectJsonPaths) {
+        const projectData = await parseProjectFromZip(pPath);
+        await saveProject(projectData);
+        restoredProjects.push(projectData);
+      }
+
+      // Load the first project into the current view
+      if (restoredProjects.length > 0) {
+        const p = restoredProjects[0];
+        setBoard(p.board);
+        setCurrentProjectName(p.name);
+        setComponents(p.components);
+        setWires(p.connections);
+        setCurrentProjectId(p.id);
+        currentProjectIdRef.current = p.id;
+        setCodeFiles(p.codeFiles);
+        setCodeFilesContent(p.codeFilesContent);
+        setActiveCodeFileId(p.activeCodeFileId);
+        setCode(p.codeFilesContent[p.activeCodeFileId] || '');
+      }
+
+      setActiveDiagramView(false);
       setHistory({ past: [], future: [] });
       lastCompiledRef.current = null;
+      await refreshProjectList();
     } catch (e) { alert('Failed to restore backup: ' + e.message); }
   };
 
   // ─── Cloud Sync (placeholder) ───────────────────────────────────────────────
   const handleSyncToCloud = () => { alert('Sync feature coming soon!'); };
 
+  // ─── Diagram JSON Export ─────────────────────────────────────────────────────
+  const handleDownloadDiagram = () => {
+    const diagram = {
+      board,
+      components: components.map(c => ({
+        id: c.id,
+        type: c.type,
+        x: c.x,
+        y: c.y,
+        ...(c.attrs && Object.keys(c.attrs).length > 0 ? { attrs: c.attrs } : {}),
+        ...(c.rotation ? { rotation: c.rotation } : {}),
+      })),
+      connections: wires.map(w => ({
+        from: w.from,
+        to: w.to,
+        ...(w.fromLabel ? { fromLabel: w.fromLabel } : {}),
+        ...(w.toLabel ? { toLabel: w.toLabel } : {}),
+        ...(w.color ? { color: w.color } : {}),
+      })),
+      points: 240,
+      level: 3,
+    };
+    const blob = new Blob([JSON.stringify(diagram, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'diagram.json';
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
   // ─── Simulator Run & Stop Logic ─────────────────────────────────────────────
-  const logSerial = (msg, color = 'var(--text)') => {
-    // In a real implementation this would push to a serial console state array
-    console.log(`[SIM]`, msg);
+  const addConsoleLog = (text, type = 'sys') => {
+    const now = new Date();
+    const ts = now.toTimeString().slice(0, 8) + '.' + String(now.getMilliseconds()).padStart(3, '0');
+    setConsoleHistory(prev => [...prev, { dir: type, text, ts }]);
   };
 
   const handleRun = async () => {
@@ -1550,29 +1969,73 @@ export default function SimulatorPage() {
       setIsRunning(true);
       setIsCompiling(true);
 
+      // Read libraries.txt from code files to get declared library list
+      // (use 'code' directly if libraries.txt is the currently active file to avoid stale read)
+      const libFile = codeFiles.find(f => f.name === 'libraries.txt');
+      const libFileContent = libFile
+        ? (activeCodeFileId === libFile.id ? code : (codeFilesContent[libFile.id] || ''))
+        : '';
+      const declaredLibraries = libFileContent
+        ? libFileContent.split('\n').map(l => l.trim()).filter(Boolean)
+        : [];
+
+      // Filter: only pass libraries whose headers are actually #include-d in the code.
+      // This prevents unused libraries from being installed / compiled needlessly.
+      const allCodeContent = Object.entries({ ...codeFilesContent, [activeCodeFileId]: code })
+        .filter(([id]) => {
+          const f = codeFiles.find(cf => cf.id === id);
+          return f && f.name !== 'libraries.txt';
+        })
+        .map(([, content]) => content)
+        .join('\n');
+      const includePattern = /#include\s*[<"]([^>"]+)[>"]/g;
+      const foundIncludes = new Set();
+      let m;
+      while ((m = includePattern.exec(allCodeContent)) !== null) {
+        // Strip path separators and extension: "SomeLib/SomeLib.h" -> "somelib"
+        const base = m[1].split('/').pop().replace(/\.[^.]+$/, '').toLowerCase();
+        foundIncludes.add(base);
+      }
+      // Match each declared library against extracted header base names
+      const requiredLibraries = declaredLibraries.filter(lib => {
+        const normalized = lib.toLowerCase().replace(/[\s\-_]+/g, '');
+        return [...foundIncludes].some(inc => {
+          const incNorm = inc.replace(/[\s\-_]+/g, '');
+          return incNorm === normalized || incNorm.startsWith(normalized) || normalized.startsWith(incNorm);
+        });
+      });
+
+      // Collect custom zip library IDs (session-uploaded)
+      const customLibIds = customLibs.map(l => l.libId);
+
       let result;
       if (lastCompiledRef.current && lastCompiledRef.current.code === code && lastCompiledRef.current.board === board) {
         // Fast path: in-memory hit from this session
-        logSerial('Using cached compilation...');
+        addConsoleLog('[Cache] Using cached compilation result.');
         result = lastCompiledRef.current.result;
       } else {
         // Persistent path: check IndexedDB (survives page refresh + offline)
         const cached = await getCachedHex(code, board);
-        if (cached) {
-          logSerial('Using locally cached compilation (offline cache)...');
+        if (cached && requiredLibraries.length === 0 && customLibIds.length === 0) {
+          addConsoleLog('[Cache] Using offline-cached compilation result.');
           result = cached;
           lastCompiledRef.current = { code, board, result };
         } else {
-          logSerial('Compiling...');
-          result = await compileCode(code);
+          if (requiredLibraries.length > 0) {
+            addConsoleLog(`[Build] Installing ${requiredLibraries.length} required librar${requiredLibraries.length === 1 ? 'y' : 'ies'} from libraries.txt...`);
+          }
+          addConsoleLog('[Build] Compiling sketch...');
+          result = await compileCode(code, requiredLibraries, customLibIds);
           lastCompiledRef.current = { code, board, result };
-          // Persist for future offline use
-          setCachedHex(code, board, result);
+          // Persist for future offline use (only when no custom libs to avoid stale cache)
+          if (customLibIds.length === 0) {
+            setCachedHex(code, board, result);
+          }
         }
       }
 
       setIsCompiling(false);
-      logSerial('Compiled! Connecting to emulator...');
+      addConsoleLog('[Build] Compilation successful!', 'success');
 
       // Load Web Worker
       const worker = new Worker(new URL('../worker/simulation.worker.ts', import.meta.url), { type: 'module' });
@@ -1665,11 +2128,11 @@ export default function SimulatorPage() {
 
       worker.onerror = (err) => {
         console.error('Worker Error:', err);
-        logSerial('Worker threw an error', 'var(--red)');
+        addConsoleLog('[Sim] Worker error occurred.', 'error');
         handleStop();
       };
 
-      logSerial('Simulator started in Web Worker.');
+      addConsoleLog('[Sim] Simulator started.');
 
       const neopixelWiring = components
         .filter(c => c.type === 'wokwi-neopixel-matrix')
@@ -1699,8 +2162,9 @@ export default function SimulatorPage() {
     } catch (err) {
       setIsRunning(false);
       setIsCompiling(false);
+      const errMsg = err?.response?.data?.error || err?.message || 'Unknown compilation error';
+      addConsoleLog('⛔ Build Error: ' + errMsg, 'error');
       console.error(err);
-      alert(err.message);
     }
   };
 
@@ -1717,6 +2181,7 @@ export default function SimulatorPage() {
     setNeopixelData({});
     setOopStates({});
     setSerialHistory([]);
+    setConsoleHistory([]);
     setPlotData([]);
     setSerialPaused(false);
     setPlotterPaused(false);
@@ -2031,6 +2496,78 @@ export default function SimulatorPage() {
     return attrs;
   };
 
+  // ── Code file management helpers ────────────────────────────────────────────
+  const switchCodeFile = (newId) => {
+    setActiveDiagramView(false);
+    setCodeFilesContent(prev => ({ ...prev, [activeCodeFileId]: code }));
+    setActiveCodeFileId(newId);
+    setCode(codeFilesContent[newId] || '');
+  };
+
+  const addCodeFile = () => {
+    const id = 'file_' + Date.now();
+    const name = 'sketch_' + (codeFiles.length + 1) + '.ino';
+    setCodeFiles(prev => [...prev, { id, name }]);
+    setCodeFilesContent(prev => ({ ...prev, [activeCodeFileId]: code, [id]: '' }));
+    setActiveCodeFileId(id);
+    setCode('');
+  };
+
+  const deleteCodeFile = (fileId) => {
+    if (codeFiles.length <= 1) return;
+    const remaining = codeFiles.filter(f => f.id !== fileId);
+    setCodeFiles(remaining);
+    const newContent = { ...codeFilesContent };
+    delete newContent[fileId];
+    setCodeFilesContent(newContent);
+    if (activeCodeFileId === fileId) {
+      setActiveCodeFileId(remaining[0].id);
+      setCode(newContent[remaining[0].id] || '');
+    }
+  };
+
+  const copyCodeFile = (fileId) => {
+    const file = codeFiles.find(f => f.id === fileId);
+    if (!file) return;
+    const newId = 'file_' + Date.now();
+    const dotIdx = file.name.lastIndexOf('.');
+    const baseName = dotIdx > 0 ? file.name.slice(0, dotIdx) : file.name;
+    const ext = dotIdx > 0 ? file.name.slice(dotIdx) : '';
+    const newName = baseName + '_copy' + ext;
+    setCodeFiles(prev => [...prev, { id: newId, name: newName }]);
+    setCodeFilesContent(prev => ({ ...prev, [newId]: prev[fileId] || '' }));
+  };
+
+  const handleUploadCodeFile = (e) => {
+    const file = e.target.files[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = (ev) => {
+      const content = ev.target.result;
+      const id = 'file_' + Date.now();
+      setCodeFiles(prev => [...prev, { id, name: file.name }]);
+      setCodeFilesContent(prev => ({ ...prev, [id]: content }));
+      switchCodeFile(id);
+    };
+    reader.readAsText(file);
+    e.target.value = '';
+  };
+
+  const handleCopyProject = async (proj) => {
+    const newId = generateProjectId();
+    const newName = (proj.name || 'Untitled') + ' Copy';
+    const projectData = { ...proj, id: newId, name: newName, savedAt: Date.now() };
+    await saveProject(projectData);
+    refreshProjectList();
+  };
+
+  const commitCodeFileRename = (fileId, newName) => {
+    if (newName.trim()) {
+      setCodeFiles(prev => prev.map(f => f.id === fileId ? { ...f, name: newName.trim() } : f));
+    }
+    setRenamingCodeFile(null);
+  };
+
   // ── Render ─────────────────────────────────────────────────────────────────
   return (
     <div style={S.page} ref={pageRef}>
@@ -2059,13 +2596,160 @@ export default function SimulatorPage() {
 
       {/* TOP BAR */}
       <header style={S.bar}>
-        <button style={S.logo} onClick={() => navigate('/')}> OpenHW-Studio</button>
+        {/* LEFT SECTION: Logo + FileName + Menus + View Toggle */}
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexShrink: 0 }}>
+
+          {/* Square Logo */}
+          <div style={S.squareLogo}>
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none">
+              <rect x="2" y="2" width="20" height="20" rx="4" fill="var(--accent)" opacity="0.15" />
+              <rect x="2" y="2" width="20" height="20" rx="4" stroke="var(--accent)" strokeWidth="1.5" />
+              <circle cx="8" cy="8" r="1.8" fill="var(--accent)" />
+              <circle cx="16" cy="8" r="1.8" fill="var(--accent)" />
+              <circle cx="8" cy="16" r="1.8" fill="var(--accent)" />
+              <circle cx="16" cy="16" r="1.8" fill="var(--accent)" />
+              <path d="M8 8h8M8 16h8M8 8v8M16 8v8" stroke="var(--accent)" strokeWidth="1" opacity="0.5" />
+            </svg>
+          </div>
+
+          {/* File Name + Menus column */}
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+            {/* File name — click or rename button to rename */}
+            {renamingFileName ? (
+              <input
+                autoFocus
+                style={{ ...S.fileNameInput }}
+                value={fileNameInput}
+                onChange={e => setFileNameInput(e.target.value)}
+                onBlur={() => {
+                  const newName = fileNameInput || 'Untitled';
+                  setCurrentProjectName(newName);
+                  setRenamingFileName(false);
+                  if (currentProjectIdRef.current) {
+                    renameProject(currentProjectIdRef.current, newName).then(refreshProjectList);
+                  }
+                }}
+                onKeyDown={e => {
+                  if (e.key === 'Enter') {
+                    const newName = fileNameInput || 'Untitled';
+                    setCurrentProjectName(newName);
+                    setRenamingFileName(false);
+                    if (currentProjectIdRef.current) {
+                      renameProject(currentProjectIdRef.current, newName).then(refreshProjectList);
+                    }
+                  }
+                  if (e.key === 'Escape') setRenamingFileName(false);
+                }}
+              />
+            ) : (
+              <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                <span
+                  style={S.fileName}
+                  onClick={() => { setFileNameInput(currentProjectName); setRenamingFileName(true); }}
+                  onMouseEnter={e => e.currentTarget.style.background = 'var(--card)'}
+                  onMouseLeave={e => e.currentTarget.style.background = 'transparent'}
+                  title="Click to rename"
+                >
+                  {currentProjectName}
+                </span>
+              </div>
+            )}
+
+            {/* File / Tool / Help menus */}
+            <div style={{ display: 'flex', gap: 1 }}>
+
+              {/* File Menu */}
+              <div ref={fileMenuRef} style={{ position: 'relative' }}>
+                <button
+                  style={S.menuTrigger}
+                  onMouseEnter={e => { e.currentTarget.style.background = 'var(--card)'; e.currentTarget.style.color = 'var(--text)'; }}
+                  onMouseLeave={e => { e.currentTarget.style.background = 'none'; e.currentTarget.style.color = 'var(--text3)'; }}
+                  onClick={() => { setShowFileMenu(v => !v); setShowToolMenu(false); setShowHelpMenu(false); }}
+                >File</button>
+                {showFileMenu && (
+                  <div style={S.menuDropdown}>
+                    <button className="sim-menu-item" onClick={() => { handleNewProject(); setShowFileMenu(false); }}>
+                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" /><polyline points="14 2 14 8 20 8" /></svg>
+                      New
+                    </button>
+                    <button className="sim-menu-item" onClick={() => { refreshProjectList(); setShowProjectsSidebar(true); setProjectsSidebarTab('projects'); setShowFileMenu(false); }}>
+                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z" /></svg>
+                      Open
+                    </button>
+                    <button className="sim-menu-item" onClick={() => { handleSave(); setShowFileMenu(false); }}>
+                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z" /><polyline points="17 21 17 13 7 13 7 21" /><polyline points="7 3 7 8 15 8" /></svg>
+                      Save
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              {/* Tool Menu */}
+              <div ref={toolMenuRef} style={{ position: 'relative' }}>
+                <button
+                  style={S.menuTrigger}
+                  onMouseEnter={e => { e.currentTarget.style.background = 'var(--card)'; e.currentTarget.style.color = 'var(--text)'; }}
+                  onMouseLeave={e => { e.currentTarget.style.background = 'none'; e.currentTarget.style.color = 'var(--text3)'; }}
+                  onClick={() => { setShowToolMenu(v => !v); setShowFileMenu(false); setShowHelpMenu(false); }}
+                >Tool</button>
+                {showToolMenu && (
+                  <div style={S.menuDropdown}>
+                    <button className="sim-menu-item" onClick={() => { importFileRef.current?.click(); setShowToolMenu(false); }}>
+                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><polyline points="8 17 12 21 16 17" /><line x1="12" y1="12" x2="12" y2="21" /><path d="M20.88 18.09A5 5 0 0 0 18 9h-1.26A8 8 0 1 0 3 16.29" /></svg>
+                      Import PNG
+                    </button>
+                    <button className="sim-menu-item" onClick={() => { downloadPng(); setShowToolMenu(false); }} disabled={isExporting}>
+                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><polyline points="8 17 12 21 16 17" /><line x1="12" y1="12" x2="12" y2="21" /><path d="M20.88 18.09A5 5 0 0 0 18 9h-1.26A8 8 0 1 0 3 16.29" /></svg>
+                      {isExporting ? 'Exporting…' : 'Export PNG'}
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              {/* Help Menu */}
+              <div ref={helpMenuRef} style={{ position: 'relative' }}>
+                <button
+                  style={S.menuTrigger}
+                  onMouseEnter={e => { e.currentTarget.style.background = 'var(--card)'; e.currentTarget.style.color = 'var(--text)'; }}
+                  onMouseLeave={e => { e.currentTarget.style.background = 'none'; e.currentTarget.style.color = 'var(--text3)'; }}
+                  onClick={() => { setShowHelpMenu(v => !v); setShowFileMenu(false); setShowToolMenu(false); }}
+                >Help</button>
+                {showHelpMenu && (
+                  <div style={S.menuDropdown}>
+                    <a
+                      href="https://openhw.studio/docs"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="sim-menu-item"
+                      style={{ textDecoration: 'none' }}
+                      onClick={() => setShowHelpMenu(false)}
+                    >
+                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="10" /><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3" /><line x1="12" y1="17" x2="12.01" y2="17" /></svg>
+                      Help &amp; Docs
+                    </a>
+                  </div>
+                )}
+              </div>
+
+            </div>
+          </div>
+
+          {/* Canvas / Code view toggle */}
+          <div style={{ ...S.viewToggle, marginLeft: 24 }}>
+            <button
+              style={{ ...S.viewToggleBtn, ...(activeView === 'canvas' ? S.viewToggleBtnActive : {}) }}
+              onClick={() => setActiveView('canvas')}
+            >Canvas</button>
+            <button
+              style={{ ...S.viewToggleBtn, ...(activeView === 'code' ? S.viewToggleBtnActive : {}) }}
+              onClick={() => { setCodeFilesContent(prev => ({ ...prev, [activeCodeFileId]: code })); setActiveView('code'); }}
+            >Code</button>
+          </div>
+
+        </div>
+
+        {/* CENTER: Run controls */}
         <div style={S.barCenter}>
-          <select style={S.sel} value={board} onChange={e => setBoard(e.target.value)}>
-            <option value="arduino_uno">Arduino Uno</option>
-            <option value="pico">Raspberry Pi Pico</option>
-            <option value="esp32">ESP32</option>
-          </select>
           {/* RUN button */}
           <Btn
             color={isRunning ? (isPaused ? 'var(--orange)' : 'var(--green)') : 'var(--green)'}
@@ -2077,25 +2761,25 @@ export default function SimulatorPage() {
               isCompiling ? (
                 <>
                   <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" style={{ animation: 'toolbar-spin 0.9s linear infinite', flexShrink: 0 }}>
-                    <path d="M21 12a9 9 0 1 1-4.5-7.8"/>
+                    <path d="M21 12a9 9 0 1 1-4.5-7.8" />
                   </svg>
                   Compiling…
                 </>
               ) : isPaused ? 'Paused' : 'Running…'
             ) : (
               <>
-                <svg width="12" height="12" viewBox="0 0 12 12" fill="currentColor" style={{ flexShrink: 0 }}><polygon points="2,1 11,6 2,11"/></svg>
+                <svg width="12" height="12" viewBox="0 0 12 12" fill="currentColor" style={{ flexShrink: 0 }}><polygon points="2,1 11,6 2,11" /></svg>
                 Run
               </>
             )}
           </Btn>
 
-          {/* STOP button — SVG icon only */}
+          {/* STOP button */}
           <Btn color={isRunning ? 'var(--red)' : undefined} disabled={!isRunning} onClick={isRunning ? handleStop : undefined} title="Stop" iconOnly>
-            <svg width="13" height="13" viewBox="0 0 13 13" fill="currentColor"><rect width="13" height="13" rx="2"/></svg>
+            <svg width="13" height="13" viewBox="0 0 13 13" fill="currentColor"><rect width="13" height="13" rx="2" /></svg>
           </Btn>
 
-          {/* PAUSE / RESUME button — visible only when running and not still compiling */}
+          {/* PAUSE / RESUME button */}
           {isRunning && !isCompiling && (
             <Btn
               color={isPaused ? 'var(--green)' : 'var(--orange)'}
@@ -2104,195 +2788,106 @@ export default function SimulatorPage() {
               iconOnly
             >
               {isPaused ? (
-                <svg width="13" height="13" viewBox="0 0 13 13" fill="currentColor"><polygon points="2,1 12,6.5 2,12"/></svg>
+                <svg width="13" height="13" viewBox="0 0 13 13" fill="currentColor"><polygon points="2,1 12,6.5 2,12" /></svg>
               ) : (
-                <svg width="13" height="13" viewBox="0 0 13 13" fill="currentColor"><rect x="1.5" y="1" width="3.5" height="11" rx="1"/><rect x="8" y="1" width="3.5" height="11" rx="1"/></svg>
+                <svg width="13" height="13" viewBox="0 0 13 13" fill="currentColor"><rect x="1.5" y="1" width="3.5" height="11" rx="1" /><rect x="8" y="1" width="3.5" height="11" rx="1" /></svg>
               )}
             </Btn>
           )}
 
           <div style={{ width: 1, height: 24, background: 'var(--border)', margin: '0 4px' }} />
 
-          {/* UNDO — SVG icon only */}
+          {/* UNDO */}
           <Btn onClick={undo} disabled={history.past.length === 0 || isRunning} title="Undo" iconOnly>
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
-              <path d="M3 7v6h6"/><path d="M3 13A9 9 0 1 0 5.9 5.3"/>
+              <path d="M3 7v6h6" /><path d="M3 13A9 9 0 1 0 5.9 5.3" />
             </svg>
           </Btn>
 
-          {/* REDO — SVG icon only */}
+          {/* REDO */}
           <Btn onClick={redo} disabled={history.future.length === 0 || isRunning} title="Redo" iconOnly>
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
-              <path d="M21 7v6h-6"/><path d="M21 13A9 9 0 1 1 18.1 5.3"/>
+              <path d="M21 7v6h-6" /><path d="M21 13A9 9 0 1 1 18.1 5.3" />
             </svg>
           </Btn>
 
           <div style={{ width: 1, height: 24, background: 'var(--border)', margin: '0 4px' }} />
 
-          {/* DELETE — SVG icon only */}
-          <Btn color={selected ? 'var(--red)' : undefined} disabled={!selected || isRunning} onClick={() => {
-            if (!selected || isRunning) return;
-            saveHistory();
-            if (selected.match(/^w\d+$/)) {
-              setWires(prev => prev.filter(w => w.id !== selected));
-            } else {
-              setComponents(prev => prev.filter(c => c.id !== selected))
-              setWires(prev => prev.filter(w => !w.from.startsWith(selected + ':') && !w.to.startsWith(selected + ':')))
-            }
-            setSelected(null)
-          }} title="Delete selected" iconOnly>
-            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-              <polyline points="3 6 5 6 21 6"/>
-              <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/>
-              <path d="M10 11v6"/><path d="M14 11v6"/>
-              <path d="M9 6V4h6v2"/>
-            </svg>
-          </Btn>
-
-          {/* ROTATE — SVG icon only, visible when a component is selected */}
-          {selected && components.find(c => c.id === selected) && (
-            <Btn onClick={() => rotateComponent(selected)} disabled={isRunning} title="Rotate 90°" iconOnly>
+          {/* DELETE */}
+          {activeView === 'canvas' && (
+            <Btn color={selected ? 'var(--red)' : undefined} disabled={!selected || isRunning} onClick={() => {
+              if (!selected || isRunning) return;
+              saveHistory();
+              if (selected.match(/^w\d+$/)) {
+                setWires(prev => prev.filter(w => w.id !== selected));
+              } else {
+                setComponents(prev => prev.filter(c => c.id !== selected))
+                setWires(prev => prev.filter(w => !w.from.startsWith(selected + ':') && !w.to.startsWith(selected + ':')))
+              }
+              setSelected(null)
+            }} title="Delete selected" iconOnly>
               <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                <path d="M23 4v6h-6"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/>
+                <polyline points="3 6 5 6 21 6" />
+                <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6" />
+                <path d="M10 11v6" /><path d="M14 11v6" />
+                <path d="M9 6V4h6v2" />
               </svg>
             </Btn>
           )}
 
-          {/* THEME TOGGLE — SVG icon only */}
+          {/* ROTATE */}
+          {activeView === 'canvas' && selected && components.find(c => c.id === selected) && (
+            <Btn onClick={() => rotateComponent(selected)} disabled={isRunning} title="Rotate 90°" iconOnly>
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M23 4v6h-6" /><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10" />
+              </svg>
+            </Btn>
+          )}
+
+          {/* THEME TOGGLE */}
           <Btn onClick={toggleTheme} title={theme === 'dark' ? 'Switch to Light Mode' : 'Switch to Dark Mode'} iconOnly>
             {theme === 'dark' ? (
               <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                <circle cx="12" cy="12" r="5"/>
-                <line x1="12" y1="1" x2="12" y2="3"/><line x1="12" y1="21" x2="12" y2="23"/>
-                <line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/>
-                <line x1="1" y1="12" x2="3" y2="12"/><line x1="21" y1="12" x2="23" y2="12"/>
-                <line x1="4.22" y1="19.78" x2="5.64" y2="18.36"/><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"/>
+                <circle cx="12" cy="12" r="5" />
+                <line x1="12" y1="1" x2="12" y2="3" /><line x1="12" y1="21" x2="12" y2="23" />
+                <line x1="4.22" y1="4.22" x2="5.64" y2="5.64" /><line x1="18.36" y1="18.36" x2="19.78" y2="19.78" />
+                <line x1="1" y1="12" x2="3" y2="12" /><line x1="21" y1="12" x2="23" y2="12" />
+                <line x1="4.22" y1="19.78" x2="5.64" y2="18.36" /><line x1="18.36" y1="5.64" x2="19.78" y2="4.22" />
               </svg>
             ) : (
               <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/>
+                <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" />
               </svg>
             )}
           </Btn>
         </div>
 
-        {/* RIGHT SIDE — right to left: Sign In/User, My Projects, Save, Export, Import */}
+        {/* RIGHT SIDE */}
         <div style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 8 }}>
           {/* Hidden file inputs */}
           <input ref={importFileRef} type="file" accept=".png,image/png" style={{ display: 'none' }} onChange={e => { if (e.target.files?.[0]) importPng(e.target.files[0]); }} />
           <input ref={backupRestoreInputRef} type="file" accept=".zip" style={{ display: 'none' }} onChange={e => { if (e.target.files?.[0]) { handleRestoreWorkflow(e.target.files[0]); e.target.value = ''; } }} />
 
-          {/* Import PNG */}
-          <Btn color="var(--orange)" onClick={() => importFileRef.current?.click()} title="Import a previously exported OpenHW-Studio PNG to restore the circuit"> Import PNG</Btn>
-          {/* Export PNG */}
-          <Btn color="var(--purple)" onClick={downloadPng} disabled={isExporting} title="Download circuit as PNG with embedded metadata">
-            {isExporting ? ' Exporting...' : ' Export PNG'}
+          {/* Share button */}
+          <Btn color="var(--purple)" onClick={() => setShowShareModal(true)} title="Share this project">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+              <circle cx="18" cy="5" r="3" /><circle cx="6" cy="12" r="3" /><circle cx="18" cy="19" r="3" />
+              <line x1="8.59" y1="13.51" x2="15.42" y2="17.49" /><line x1="15.41" y1="6.51" x2="8.59" y2="10.49" />
+            </svg>
+            Share
           </Btn>
-          {/* Save */}
-          <Btn color="var(--accent)" onClick={handleSave} title="Save current project"> Save</Btn>
 
-          {/* My Projects — dropdown anchor */}
-          <div ref={projectsDropdownRef} style={{ position: 'relative' }}>
-            <Btn
-              onClick={() => { refreshProjectList(); setShowProjectsDropdown(v => !v); }}
-              title="View and manage your saved projects"
-            > My Projects</Btn>
-            {/* Dropdown panel */}
-            <div style={{
-              position: 'absolute', top: 'calc(100% + 8px)', right: 0, width: 340,
-              background: 'var(--bg2)', border: '1px solid var(--border)', borderRadius: 12,
-              boxShadow: '0 8px 32px rgba(0,0,0,.45)', zIndex: 9999,
-              overflow: 'hidden',
-              maxHeight: showProjectsDropdown ? 560 : 0,
-              opacity: showProjectsDropdown ? 1 : 0,
-              transition: 'max-height 0.25s cubic-bezier(0.4,0,0.2,1), opacity 0.2s ease',
-              pointerEvents: showProjectsDropdown ? 'auto' : 'none',
-            }}>
-              {/* Panel header */}
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '14px 16px 12px', borderBottom: '1px solid var(--border)' }}>
-                <span style={{ fontSize: 14, fontWeight: 700, color: 'var(--text)' }}>My Projects</span>
-                <Btn color="var(--accent)" onClick={() => { setShowProjectsDropdown(false); handleNewProject(); }}>+ New</Btn>
-              </div>
-              {/* Project list */}
-              <div style={{ overflowY: 'auto', maxHeight: 340, padding: '8px' }}>
-                {myProjects.length === 0 ? (
-                  <div style={{ color: 'var(--text3)', fontSize: 13, textAlign: 'center', padding: '28px 0' }}>
-                    No saved projects yet.<br />Your circuits are auto-saved as you work.
-                  </div>
-                ) : myProjects.map(proj => (
-                  <div key={proj.id} style={{
-                    background: proj.id === currentProjectId ? 'rgba(100,180,255,.1)' : 'var(--card)',
-                    border: `1px solid ${proj.id === currentProjectId ? 'var(--accent)' : 'var(--border)'}`,
-                    borderRadius: 8, padding: '9px 12px', marginBottom: 6,
-                    display: 'flex', alignItems: 'center', gap: 8,
-                  }}>
-                    <div style={{ flex: 1, minWidth: 0 }}>
-                      {renamingProjectId === proj.id ? (
-                        <input
-                          autoFocus
-                          style={{ ...S.paletteSearch, marginBottom: 0, fontSize: 13, padding: '4px 8px', width: '100%' }}
-                          value={renameValue}
-                          onChange={e => setRenameValue(e.target.value)}
-                          onKeyDown={e => { if (e.key === 'Enter') handleConfirmRename(proj.id); if (e.key === 'Escape') setRenamingProjectId(null); }}
-                          onClick={e => e.stopPropagation()}
-                        />
-                      ) : (
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
-                          <span style={{ fontWeight: 600, fontSize: 13, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                            {proj.name || 'Untitled'}
-                          </span>
-                          {proj.id === currentProjectId && <span style={{ fontSize: 10, color: 'var(--accent)', flexShrink: 0 }}>● current</span>}
-                          {/* Rename icon */}
-                          <button
-                            onClick={e => handleStartRename(proj, e)}
-                            title="Rename project"
-                            style={{ background: 'none', border: 'none', color: 'var(--text3)', cursor: 'pointer', padding: '2px 4px', fontSize: 12, borderRadius: 4, flexShrink: 0, lineHeight: 1 }}
-                          >✎</button>
-                        </div>
-                      )}
-                      <div style={{ fontSize: 11, color: 'var(--text3)', marginTop: 2 }}>
-                        {proj.board || 'arduino_uno'} · {proj.components?.length ?? 0} components · {formatProjectDate(proj.savedAt)}
-                      </div>
-                    </div>
-                    {renamingProjectId === proj.id ? (
-                      <>
-                        <Btn color="var(--accent)" onClick={() => handleConfirmRename(proj.id)}>✓</Btn>
-                        <Btn onClick={() => setRenamingProjectId(null)}>✕</Btn>
-                      </>
-                    ) : (
-                      <>
-                        <Btn onClick={() => { handleLoadProject(proj); setShowProjectsDropdown(false); }} disabled={isRunning}>Load</Btn>
-                        <Btn color="var(--red)" onClick={() => handleDeleteProject(proj.id)}>Del</Btn>
-                      </>
-                    )}
-                  </div>
-                ))}
-              </div>
-              {/* Panel footer — Backup / Restore / Sync */}
-              <div style={{ borderTop: '1px solid var(--border)', padding: '10px 12px', display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                <Btn onClick={handleBackupWorkflow} title="Download current workflow as a backup ZIP">↓ Backup</Btn>
-                <Btn onClick={() => backupRestoreInputRef.current?.click()} title="Restore workflow from a backup ZIP">↑ Restore</Btn>
-                {isAuthenticated && (
-                  <Btn color="var(--accent)" onClick={handleSyncToCloud} title="Sync local projects with cloud"> Sync</Btn>
-                )}
-                <span style={{ marginLeft: 'auto', fontSize: 11, color: 'var(--text3)' }}>
-                  {!isAuthenticated ? 'Sign in to sync' : `Signed in as ${user?.name?.split(' ')[0]}`}
-                </span>
-              </div>
-            </div>
-          </div>
-
-          {/* Sign In or Username (clickable → role dashboard) */}
-          {isAuthenticated
-            ? <button
-                style={{ ...S.userChip, cursor: 'pointer', background: 'var(--card)', border: '1px solid var(--border)' }}
-                title={`Go to dashboard (${user?.role || 'user'})`}
-                onClick={() => navigate(user?.role === 'teacher' ? '/teacher/dashboard' : '/student/dashboard')}
-              >
-                {user?.name?.split(' ')[0] || 'User'}
-              </button>
-            : <Btn color="var(--accent)" onClick={() => navigate('/login')} title="Sign in to access projects from any device"> Sign In</Btn>
-          }
+          {/* User / Local chip — opens My Projects sidebar */}
+          <button
+            style={S.userChip}
+            title={isAuthenticated ? `${user?.name} — click to open projects` : 'Local mode — click to open projects'}
+            onClick={() => { refreshProjectList(); setShowProjectsSidebar(v => !v); }}
+          >
+            <span style={{ width: 22, height: 22, borderRadius: '50%', background: isAuthenticated ? 'var(--accent)' : 'var(--border)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 11, fontWeight: 700, color: isAuthenticated ? '#fff' : 'var(--text2)', flexShrink: 0 }}>
+              {isAuthenticated ? (user?.name?.charAt(0)?.toUpperCase() || 'U') : 'L'}
+            </span>
+            {isAuthenticated ? (user?.name?.split(' ')[0] || 'User') : 'Local'}
+          </button>
         </div>
       </header>
 
@@ -2300,7 +2895,7 @@ export default function SimulatorPage() {
       {(!isAuthenticated && showGuestBanner) && (
         <div style={S.guestBanner}>
           <div style={{ flex: 1 }}>
-             <strong>Guest Mode</strong> — Your work is auto-saved locally in your browser. Click <strong>My Projects</strong> to see all saved circuits. Sign in to access your projects from any device.
+            <strong>Guest Mode</strong> — Your work is auto-saved locally in your browser. Click <strong>My Projects</strong> to see all saved circuits. Sign in to access your projects from any device.
             <button style={{ ...S.bannerBtn, marginLeft: 10 }} onClick={() => navigate('/login')}>Sign in →</button>
           </div>
           <button style={S.bannerCloseBtn} onClick={() => setShowGuestBanner(false)} title="Dismiss">✕</button>
@@ -2315,1027 +2910,1469 @@ export default function SimulatorPage() {
         </div>
       )}
 
-      <div style={S.workspace}>
+      <div style={S.workspace} onClick={() => { setFileTabMenu(null); setProjContextMenu(null); }}>
 
-        {/* PALETTE — hover to expand (280px), collapse to 38px */}
-        <aside
-          style={{
-            ...S.palette,
-            width: isPaletteHovered ? 410 : 38,
-            overflow: 'hidden',
-            transition: 'width 0.25s cubic-bezier(0.4, 0, 0.2, 1)',
-            position: 'relative',
-            padding: 0,
-          }}
-          onMouseEnter={() => setIsPaletteHovered(true)}
-          onMouseLeave={() => { if (!paletteContextMenu) setIsPaletteHovered(false); }}
-        >
-          {/* Collapsed indicator — visible only when closed */}
-          <div style={{
-            position: 'absolute', inset: 0,
-            display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 6,
-            opacity: isPaletteHovered ? 0 : 1, transition: 'opacity 0.15s', pointerEvents: 'none',
-          }}>
-            <span style={{ fontSize: 9, fontWeight: 700, color: 'var(--text3)', textTransform: 'uppercase', writingMode: 'vertical-rl', letterSpacing: '0.1em' }}>Components</span>
-          </div>
+        {/* ── CANVAS MODE ──────────────────────────────────────────────── */}
+        {activeView === 'canvas' && <>
 
-          {/* Full palette content — fades in when expanded */}
-          <div style={{
-            width: 410, opacity: isPaletteHovered ? 1 : 0, transition: 'opacity 0.2s',
-            pointerEvents: isPaletteHovered ? 'auto' : 'none',
-            display: 'flex', flexDirection: 'column', height: '100%',
-          }}>
-            {/* Sticky top section */}
-            <div style={{ flexShrink: 0, padding: '10px 8px 0', background: 'var(--bg2)' }}>
-              <div style={S.paletteHeader}>Components</div>
-
-              {/* Search + View Toggle */}
-              <div style={{ display: 'flex', gap: 4, marginBottom: 8, alignItems: 'center' }}>
-                <input
-                  style={{ ...S.paletteSearch, flex: 1, marginBottom: 0 }}
-                  placeholder="Search..."
-                  value={paletteSearch}
-                  onChange={(e) => setPaletteSearch(e.target.value)}
-                />
-                <button
-                  onClick={() => setPaletteViewMode(m => m === 'list' ? 'grid' : 'list')}
-                  style={{ flexShrink: 0, width: 32, height: 32, borderRadius: 8, border: '1px solid var(--border)', background: 'var(--card)', color: 'var(--text2)', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 15 }}
-                  title={paletteViewMode === 'list' ? 'Switch to Grid View' : 'Switch to List View'}
-                >
-                  {paletteViewMode === 'list' ? (
-                    <svg width="16" height="16" viewBox="0 0 16 16" fill="none"><rect x="1" y="1" width="6" height="6" rx="1" fill="currentColor"/><rect x="9" y="1" width="6" height="6" rx="1" fill="currentColor"/><rect x="1" y="9" width="6" height="6" rx="1" fill="currentColor"/><rect x="9" y="9" width="6" height="6" rx="1" fill="currentColor"/></svg>
-                  ) : (
-                    <svg width="16" height="16" viewBox="0 0 16 16" fill="none"><rect x="1" y="2" width="14" height="2" rx="1" fill="currentColor"/><rect x="1" y="7" width="14" height="2" rx="1" fill="currentColor"/><rect x="1" y="12" width="14" height="2" rx="1" fill="currentColor"/></svg>
-                  )}
-                </button>
-              </div>
-
-              {/* Upload ZIP + Create Component */}
-              <div style={{ display: 'flex', gap: 4, marginBottom: 8 }}>
-                <input type="file" ref={componentZipInputRef} onChange={handleUploadZip} accept=".zip" style={{ display: 'none' }} />
-                <button
-                  onClick={() => componentZipInputRef.current.click()}
-                  style={{ flex: 1, padding: '7px 4px', borderRadius: 6, border: '1px dashed var(--border)', background: 'transparent', color: 'var(--text2)', cursor: 'pointer', fontSize: 11, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 4 }}>
-                  <svg width="12" height="12" viewBox="0 0 12 12" fill="none"><path d="M6 1v7M3 5l3-4 3 4M1 9v1a1 1 0 001 1h8a1 1 0 001-1V9" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round"/></svg>
-                  Upload ZIP
-                </button>
-                <button
-                  onClick={() => setShowCreateComponentModal(true)}
-                  style={{ flex: 1, padding: '7px 4px', borderRadius: 6, border: '1px solid var(--accent)', background: 'transparent', color: 'var(--accent)', cursor: 'pointer', fontSize: 11, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 4, fontWeight: 600 }}>
-                  <svg width="12" height="12" viewBox="0 0 12 12" fill="none"><path d="M6 1v10M1 6h10" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round"/></svg>
-                  Create
-                </button>
-              </div>
-
-              {/* Favourites section */}
-              <div style={{ marginBottom: 6, border: '1px solid var(--border)', borderRadius: 8, background: 'var(--card)', overflow: 'hidden' }}>
-                <button
-                  onClick={() => setShowFavorites(f => !f)}
-                  style={{ width: '100%', display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '7px 10px', background: 'var(--bg3)', border: 'none', borderBottom: showFavorites ? '1px solid var(--border)' : 'none', color: 'var(--text2)', cursor: 'pointer', fontSize: 11, fontWeight: 600 }}>
-                  <span style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
-                    <svg width="12" height="12" viewBox="0 0 12 12" fill="none"><path d="M6 1l1.5 3H11l-2.5 1.8.9 3L6 7.2 3.6 9.8l.9-3L2 5h3.5z" fill="#f59e0b" stroke="#f59e0b" strokeWidth="0.5"/></svg>
-                    Favourites {favoriteComponents.size > 0 ? `(${favoriteComponents.size})` : ''}
-                  </span>
-                  <span style={{ display: 'flex', alignItems: 'center' }}>
-                    {showFavorites
-                      ? <svg width="10" height="10" viewBox="0 0 10 10" fill="none"><path d="M2 7l3-4 3 4" stroke="var(--text3)" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"/></svg>
-                      : <svg width="10" height="10" viewBox="0 0 10 10" fill="none"><path d="M2 3l3 4 3-4" stroke="var(--text3)" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"/></svg>
-                    }
-                  </span>
-                </button>
-                {showFavorites && (
-                  <div style={{ padding: '6px 8px 8px' }}>
-                    {favoriteComponents.size === 0 ? (
-                      <div style={{ padding: '6px 2px', fontSize: 11, color: 'var(--text3)', fontStyle: 'italic' }}>Right-click a component to favourite</div>
-                    ) : (
-                      (() => {
-                        const favItems = [];
-                        CATALOG.forEach(g => g.items.forEach(item => { if (favoriteComponents.has(item.type)) favItems.push({ ...item, group: g.group }); }));
-                        return (
-                          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 5, padding: '2px 0' }}>
-                            {favItems.map(item => {
-                              const gColor = GROUP_COLORS[item.group] || 'var(--accent)';
-                              return (
-                                <div
-                                  key={`fav-${item.type}`}
-                                  draggable
-                                  onDragStart={e => onPaletteDragStart(e, item)}
-                                  onClick={() => { addComponentAtCenter(item); setSelectedPaletteItem(item); }}
-                                  onContextMenu={e => { e.preventDefault(); e.stopPropagation(); setPaletteContextMenu({ x: e.clientX, y: e.clientY, item }); }}
-                                  style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 3, padding: '6px 4px', borderRadius: 7, border: `1px solid ${gColor}44`, background: 'var(--bg)', cursor: 'pointer', userSelect: 'none', transition: 'all .15s', minHeight: 38, boxSizing: 'border-box' }}
-                                  onMouseEnter={e => { e.currentTarget.style.borderColor = gColor; e.currentTarget.style.background = `${gColor}14`; }}
-                                  onMouseLeave={e => { e.currentTarget.style.borderColor = `${gColor}44`; e.currentTarget.style.background = 'var(--bg)'; }}
-                                >
-                                  <span style={{ fontSize: 10, fontWeight: 600, color: 'var(--text)', textAlign: 'center', lineHeight: 1.2, width: '100%', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', paddingLeft: 2, paddingRight: 2 }}>{item.label}</span>
-                                </div>
-                              );
-                            })}
-                          </div>
-                        );
-                      })()
-                    )}
-                  </div>
-                )}
-              </div>
+          {/* PALETTE — hover to expand (280px), collapse to 38px */}
+          <aside
+            style={{
+              ...S.palette,
+              width: isPaletteHovered ? 410 : 38,
+              overflow: 'hidden',
+              transition: 'width 0.25s cubic-bezier(0.4, 0, 0.2, 1)',
+              position: 'relative',
+              padding: 0,
+            }}
+            onMouseEnter={() => setIsPaletteHovered(true)}
+            onMouseLeave={() => { if (!paletteContextMenu) setIsPaletteHovered(false); }}
+          >
+            {/* Collapsed indicator — visible only when closed */}
+            <div style={{
+              position: 'absolute', inset: 0,
+              display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 6,
+              opacity: isPaletteHovered ? 0 : 1, transition: 'opacity 0.15s', pointerEvents: 'none',
+            }}>
+              <span style={{ fontSize: 9, fontWeight: 700, color: 'var(--text3)', textTransform: 'uppercase', writingMode: 'vertical-rl', letterSpacing: '0.1em' }}>Components</span>
             </div>
 
-            {/* Scrollable component list */}
-            <div className="palette-scroll" style={{
-              flex: 1, overflowY: 'auto',
-              display: paletteViewMode === 'grid' ? 'block' : 'flex',
-              flexDirection: 'column', gap: paletteViewMode === 'list' ? 2 : 0,
-              padding: '4px 8px 8px',
+            {/* Full palette content — fades in when expanded */}
+            <div style={{
+              width: 410, opacity: isPaletteHovered ? 1 : 0, transition: 'opacity 0.2s',
+              pointerEvents: isPaletteHovered ? 'auto' : 'none',
+              display: 'flex', flexDirection: 'column', height: '100%',
             }}>
-              {CATALOG.map((group, index) => {
-                const filteredItems = group.items.filter(item =>
-                  item.label.toLowerCase().includes(paletteSearch.toLowerCase()) ||
-                  item.type.toLowerCase().includes(paletteSearch.toLowerCase())
-                );
-                if (filteredItems.length === 0) return null;
-                const groupColor = GROUP_COLORS[group.group] || 'var(--accent)';
-                return (
-                  <div key={group.group || `group-${index}`} style={{ marginBottom: paletteViewMode === 'grid' ? 10 : 4 }}>
-                    <div style={{ ...S.groupName, display: 'flex', alignItems: 'center', gap: 5 }}>
-                      <span style={{ display: 'flex', alignItems: 'center', flexShrink: 0 }}>
-                        {GROUP_ICON_SVG[group.group]?.(groupColor) || <span style={{ width: 6, height: 6, borderRadius: '50%', background: groupColor, display: 'inline-block' }} />}
-                      </span>
-                      {group.group}
-                    </div>
+              {/* Sticky top section */}
+              <div style={{ flexShrink: 0, padding: '10px 8px 0', background: 'var(--bg2)' }}>
+                <div style={S.paletteHeader}>Components</div>
 
-                    {paletteViewMode === 'grid' ? (
-                      /* GRID VIEW */
-                      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 6, padding: '4px 0' }}>
-                        {filteredItems.map(item => {
-                          const compW = item.w || 60;
-                          const compH = item.h || 60;
-                          /* 84×66 target visible area with breathing room */
-                          const previewW = 84, previewH = 66;
-                          const rawScale = Math.min(previewW / compW, previewH / compH);
-                          const scale = Math.max(0.22, Math.min(1.6, rawScale));
-                          const hasUI = !!COMPONENT_REGISTRY[item.type]?.UI;
+                {/* Search + Filter + View Toggle */}
+                <div style={{ display: 'flex', gap: 4, marginBottom: 8, alignItems: 'center', position: 'relative' }}>
+                  <input
+                    style={{ ...S.paletteSearch, flex: 1, marginBottom: 0 }}
+                    placeholder="Search..."
+                    value={paletteSearch}
+                    onChange={(e) => setPaletteSearch(e.target.value)}
+                  />
+                  {/* Group filter button */}
+                  <div style={{ position: 'relative', flexShrink: 0 }} data-palette-filter="true">
+                    <button
+                      onClick={() => setShowPaletteGroupDropdown(v => !v)}
+                      title={paletteGroupFilter ? `Filter: ${paletteGroupFilter}` : 'Filter by group'}
+                      style={{ width: 32, height: 32, borderRadius: 8, border: `1px solid ${paletteGroupFilter ? 'var(--accent)' : 'var(--border)'}`, background: paletteGroupFilter ? 'rgba(0,212,255,0.12)' : 'var(--card)', color: paletteGroupFilter ? 'var(--accent)' : 'var(--text2)', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
+                    >
+                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3" /></svg>
+                    </button>
+                    {showPaletteGroupDropdown && (
+                      <div style={{ position: 'absolute', top: '100%', right: 0, marginTop: 4, background: 'var(--card)', border: '1px solid var(--border)', borderRadius: 8, zIndex: 200, minWidth: 140, boxShadow: 'var(--shadow)', overflow: 'hidden' }}>
+                        <button
+                          onClick={() => { setPaletteGroupFilter(null); setShowPaletteGroupDropdown(false); }}
+                          style={{ width: '100%', padding: '7px 12px', fontSize: 11, fontWeight: paletteGroupFilter === null ? 700 : 400, color: paletteGroupFilter === null ? 'var(--accent)' : 'var(--text2)', background: 'transparent', border: 'none', cursor: 'pointer', textAlign: 'left', fontFamily: 'inherit' }}
+                        >All Groups</button>
+                        {allGroups.map(g => (
+                          <button
+                            key={g}
+                            onClick={() => { setPaletteGroupFilter(g); setShowPaletteGroupDropdown(false); }}
+                            style={{ width: '100%', padding: '7px 12px', fontSize: 11, fontWeight: paletteGroupFilter === g ? 700 : 400, color: paletteGroupFilter === g ? 'var(--accent)' : 'var(--text2)', background: 'transparent', border: 'none', cursor: 'pointer', textAlign: 'left', fontFamily: 'inherit' }}
+                            onMouseEnter={e => e.currentTarget.style.background = 'var(--bg3)'}
+                            onMouseLeave={e => e.currentTarget.style.background = 'transparent'}
+                          >{g}</button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                  <button
+                    onClick={() => setPaletteViewMode(m => m === 'list' ? 'grid' : 'list')}
+                    style={{ flexShrink: 0, width: 32, height: 32, borderRadius: 8, border: '1px solid var(--border)', background: 'var(--card)', color: 'var(--text2)', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 15 }}
+                    title={paletteViewMode === 'list' ? 'Switch to Grid View' : 'Switch to List View'}
+                  >
+                    {paletteViewMode === 'list' ? (
+                      <svg width="16" height="16" viewBox="0 0 16 16" fill="none"><rect x="1" y="1" width="6" height="6" rx="1" fill="currentColor" /><rect x="9" y="1" width="6" height="6" rx="1" fill="currentColor" /><rect x="1" y="9" width="6" height="6" rx="1" fill="currentColor" /><rect x="9" y="9" width="6" height="6" rx="1" fill="currentColor" /></svg>
+                    ) : (
+                      <svg width="16" height="16" viewBox="0 0 16 16" fill="none"><rect x="1" y="2" width="14" height="2" rx="1" fill="currentColor" /><rect x="1" y="7" width="14" height="2" rx="1" fill="currentColor" /><rect x="1" y="12" width="14" height="2" rx="1" fill="currentColor" /></svg>
+                    )}
+                  </button>
+                </div>
+
+                {/* Upload ZIP + Create Component */}
+                <div style={{ display: 'flex', gap: 4, marginBottom: 8 }}>
+                  <input type="file" ref={componentZipInputRef} onChange={handleUploadZip} accept=".zip" style={{ display: 'none' }} />
+                  <button
+                    onClick={() => componentZipInputRef.current.click()}
+                    style={{ flex: 1, padding: '7px 4px', borderRadius: 6, border: '1px dashed var(--border)', background: 'transparent', color: 'var(--text2)', cursor: 'pointer', fontSize: 11, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 4 }}>
+                    <svg width="12" height="12" viewBox="0 0 12 12" fill="none"><path d="M6 1v7M3 5l3-4 3 4M1 9v1a1 1 0 001 1h8a1 1 0 001-1V9" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" /></svg>
+                    Upload ZIP
+                  </button>
+                  <button
+                    onClick={() => setShowCreateComponentModal(true)}
+                    style={{ flex: 1, padding: '7px 4px', borderRadius: 6, border: '1px solid var(--accent)', background: 'transparent', color: 'var(--accent)', cursor: 'pointer', fontSize: 11, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 4, fontWeight: 600 }}>
+                    <svg width="12" height="12" viewBox="0 0 12 12" fill="none"><path d="M6 1v10M1 6h10" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" /></svg>
+                    Create
+                  </button>
+                </div>
+
+                {/* Favourites section */}
+                <div style={{ marginBottom: 6, border: '1px solid var(--border)', borderRadius: 8, background: 'var(--card)', overflow: 'hidden' }}>
+                  <button
+                    onClick={() => setShowFavorites(f => !f)}
+                    style={{ width: '100%', display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '7px 10px', background: 'var(--bg3)', border: 'none', borderBottom: showFavorites ? '1px solid var(--border)' : 'none', color: 'var(--text2)', cursor: 'pointer', fontSize: 11, fontWeight: 600 }}>
+                    <span style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
+                      <svg width="12" height="12" viewBox="0 0 12 12" fill="none"><path d="M6 1l1.5 3H11l-2.5 1.8.9 3L6 7.2 3.6 9.8l.9-3L2 5h3.5z" fill="#f59e0b" stroke="#f59e0b" strokeWidth="0.5" /></svg>
+                      Favourites {favoriteComponents.size > 0 ? `(${favoriteComponents.size})` : ''}
+                    </span>
+                    <span style={{ display: 'flex', alignItems: 'center' }}>
+                      {showFavorites
+                        ? <svg width="10" height="10" viewBox="0 0 10 10" fill="none"><path d="M2 7l3-4 3 4" stroke="var(--text3)" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" /></svg>
+                        : <svg width="10" height="10" viewBox="0 0 10 10" fill="none"><path d="M2 3l3 4 3-4" stroke="var(--text3)" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" /></svg>
+                      }
+                    </span>
+                  </button>
+                  {showFavorites && (
+                    <div style={{ padding: '6px 8px 8px' }}>
+                      {favoriteComponents.size === 0 ? (
+                        <div style={{ padding: '6px 2px', fontSize: 11, color: 'var(--text3)', fontStyle: 'italic' }}>Right-click a component to favourite</div>
+                      ) : (
+                        (() => {
+                          const favItems = [];
+                          CATALOG.forEach(g => g.items.forEach(item => { if (favoriteComponents.has(item.type)) favItems.push({ ...item, group: g.group }); }));
                           return (
-                            <div
-                              key={item.type}
-                              draggable
-                              onDragStart={e => onPaletteDragStart(e, item)}
-                              onClick={() => { addComponentAtCenter(item); setSelectedPaletteItem({ ...item, group: group.group }); }}
-                              onContextMenu={e => { e.preventDefault(); e.stopPropagation(); setPaletteContextMenu({ x: e.clientX, y: e.clientY, item: { ...item, group: group.group } }); }}
-                              title={item.label}
-                              style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'flex-end', padding: '0 4px 7px', borderRadius: 8, border: '1px solid var(--border)', background: 'var(--card)', cursor: 'pointer', userSelect: 'none', transition: 'all .15s', height: 104, boxSizing: 'border-box', minWidth: 0, overflow: 'hidden', position: 'relative' }}
-                              onMouseEnter={e => { e.currentTarget.style.borderColor = groupColor; e.currentTarget.style.background = `${groupColor}14`; }}
-                              onMouseLeave={e => { e.currentTarget.style.borderColor = 'var(--border)'; e.currentTarget.style.background = 'var(--card)'; }}
-                            >
-                              {/* Component SVG — absolutely centred in upper area, no inner box */}
-                              {hasUI ? (
-                                <div style={{ position: 'absolute', top: 'calc(50% - 7px)', left: '50%', transform: `translate(-50%, -50%) scale(${scale})`, transformOrigin: 'center center', pointerEvents: 'none', lineHeight: 0 }}>
-                                  {React.createElement(COMPONENT_REGISTRY[item.type].UI, { state: {}, attrs: {}, isRunning: false })}
-                                </div>
-                              ) : (
-                                <div style={{ position: 'absolute', top: 'calc(50% - 7px)', left: '50%', transform: 'translate(-50%, -50%)' }}>
-                                  <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke={groupColor} strokeWidth="1.2" opacity="0.5"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><polyline points="3.27 6.96 12 12.01 20.73 6.96"/><line x1="12" y1="22.08" x2="12" y2="12"/></svg>
-                                </div>
-                              )}
-                              {/* Label — pinned to bottom, single line */}
-                              <span style={{ fontSize: 10, fontWeight: 600, color: 'var(--text)', textAlign: 'center', lineHeight: 1.2, width: '100%', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', paddingLeft: 2, paddingRight: 2, position: 'relative', zIndex: 1 }}>{item.label}</span>
+                            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 5, padding: '2px 0' }}>
+                              {favItems.map(item => {
+                                const gColor = GROUP_COLORS[item.group] || 'var(--accent)';
+                                return (
+                                  <div
+                                    key={`fav-${item.type}`}
+                                    draggable
+                                    onDragStart={e => onPaletteDragStart(e, item)}
+                                    onClick={() => { addComponentAtCenter(item); setSelectedPaletteItem(item); }}
+                                    onContextMenu={e => { e.preventDefault(); e.stopPropagation(); setPaletteContextMenu({ x: e.clientX, y: e.clientY, item }); }}
+                                    style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 3, padding: '6px 4px', borderRadius: 7, border: `1px solid ${gColor}44`, background: 'var(--bg)', cursor: 'pointer', userSelect: 'none', transition: 'all .15s', minHeight: 38, boxSizing: 'border-box' }}
+                                    onMouseEnter={e => { e.currentTarget.style.borderColor = gColor; e.currentTarget.style.background = `${gColor}14`; }}
+                                    onMouseLeave={e => { e.currentTarget.style.borderColor = `${gColor}44`; e.currentTarget.style.background = 'var(--bg)'; }}
+                                  >
+                                    <span style={{ fontSize: 10, fontWeight: 600, color: 'var(--text)', textAlign: 'center', lineHeight: 1.2, width: '100%', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', paddingLeft: 2, paddingRight: 2 }}>{item.label}</span>
+                                  </div>
+                                );
+                              })}
                             </div>
                           );
-                        })}
+                        })()
+                      )}
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              {/* Scrollable component list */}
+              <div className="palette-scroll" style={{
+                flex: 1, overflowY: 'auto',
+                display: paletteViewMode === 'grid' ? 'block' : 'flex',
+                flexDirection: 'column', gap: paletteViewMode === 'list' ? 2 : 0,
+                padding: '4px 8px 8px',
+              }}>
+                {filteredCatalog.map((group, index) => {
+                  const filteredItems = group.items;
+                  if (filteredItems.length === 0) return null;
+                  const groupColor = GROUP_COLORS[group.group] || 'var(--accent)';
+                  return (
+                    <div key={group.group || `group-${index}`} style={{ marginBottom: paletteViewMode === 'grid' ? 10 : 4 }}>
+                      <div style={{ ...S.groupName, display: 'flex', alignItems: 'center', gap: 5 }}>
+                        <span style={{ display: 'flex', alignItems: 'center', flexShrink: 0 }}>
+                          {GROUP_ICON_SVG[group.group]?.(groupColor) || <span style={{ width: 6, height: 6, borderRadius: '50%', background: groupColor, display: 'inline-block' }} />}
+                        </span>
+                        {group.group}
                       </div>
-                    ) : (
-                      /* LIST VIEW */
-                      filteredItems.map(item => (
-                        <div
-                          key={item.type}
-                          draggable
-                          onDragStart={e => onPaletteDragStart(e, item)}
-                          onClick={() => { addComponentAtCenter(item); setSelectedPaletteItem({ ...item, group: group.group }); }}
-                          onContextMenu={e => { e.preventDefault(); e.stopPropagation(); setPaletteContextMenu({ x: e.clientX, y: e.clientY, item: { ...item, group: group.group } }); }}
-                          style={{ padding: '7px 10px', borderRadius: 7, border: '1px solid var(--border)', background: 'var(--card)', cursor: 'pointer', userSelect: 'none', marginBottom: 4, borderLeft: `3px solid ${groupColor}`, transition: 'all .15s' }}
-                          onMouseEnter={e => { e.currentTarget.style.background = 'var(--bg3)'; }}
-                          onMouseLeave={e => { e.currentTarget.style.background = 'var(--card)'; }}
-                        >
-                          <div style={{ fontWeight: 600, fontSize: 12, color: 'var(--text)', marginBottom: 2 }}>{item.label}</div>
-                          <div style={{ fontSize: 10, color: 'var(--text3)', lineHeight: 1.4 }}>
-                            {COMPONENT_REGISTRY[item.type]?.manifest?.description || COMPONENT_DESCRIPTIONS[item.type] || `${item.type} component`}
-                          </div>
+
+                      {paletteViewMode === 'grid' ? (
+                        /* GRID VIEW */
+                        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 6, padding: '4px 0' }}>
+                          {filteredItems.map(item => {
+                            const compW = item.w || 60;
+                            const compH = item.h || 60;
+                            /* 84×66 target visible area with breathing room */
+                            const previewW = 84, previewH = 66;
+                            const rawScale = Math.min(previewW / compW, previewH / compH);
+                            const scale = Math.max(0.22, Math.min(1.6, rawScale));
+                            const hasUI = !!COMPONENT_REGISTRY[item.type]?.UI;
+                            return (
+                              <div
+                                key={item.type}
+                                draggable
+                                onDragStart={e => onPaletteDragStart(e, item)}
+                                onClick={() => { addComponentAtCenter(item); setSelectedPaletteItem({ ...item, group: group.group }); }}
+                                onContextMenu={e => { e.preventDefault(); e.stopPropagation(); setPaletteContextMenu({ x: e.clientX, y: e.clientY, item: { ...item, group: group.group } }); }}
+                                title={item.label}
+                                style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'flex-end', padding: '0 4px 7px', borderRadius: 8, border: '1px solid var(--border)', background: 'var(--card)', cursor: 'pointer', userSelect: 'none', transition: 'all .15s', height: 104, boxSizing: 'border-box', minWidth: 0, overflow: 'hidden', position: 'relative' }}
+                                onMouseEnter={e => { e.currentTarget.style.borderColor = groupColor; e.currentTarget.style.background = `${groupColor}14`; }}
+                                onMouseLeave={e => { e.currentTarget.style.borderColor = 'var(--border)'; e.currentTarget.style.background = 'var(--card)'; }}
+                              >
+                                {/* Component SVG — absolutely centred in upper area, no inner box */}
+                                {hasUI ? (
+                                  <div style={{ position: 'absolute', top: 'calc(50% - 7px)', left: '50%', transform: `translate(-50%, -50%) scale(${scale})`, transformOrigin: 'center center', pointerEvents: 'none', lineHeight: 0 }}>
+                                    {React.createElement(COMPONENT_REGISTRY[item.type].UI, { state: {}, attrs: {}, isRunning: false })}
+                                  </div>
+                                ) : (
+                                  <div style={{ position: 'absolute', top: 'calc(50% - 7px)', left: '50%', transform: 'translate(-50%, -50%)' }}>
+                                    <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke={groupColor} strokeWidth="1.2" opacity="0.5"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z" /><polyline points="3.27 6.96 12 12.01 20.73 6.96" /><line x1="12" y1="22.08" x2="12" y2="12" /></svg>
+                                  </div>
+                                )}
+                                {/* Label — pinned to bottom, single line */}
+                                <span style={{ fontSize: 10, fontWeight: 600, color: 'var(--text)', textAlign: 'center', lineHeight: 1.2, width: '100%', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', paddingLeft: 2, paddingRight: 2, position: 'relative', zIndex: 1 }}>{item.label}</span>
+                              </div>
+                            );
+                          })}
                         </div>
-                      ))
-                    )}
-                  </div>
-                );
-              })}
-              <div key="palette-tip" style={S.paletteTip}>
-                Click or drag → drop to place · Del removes selected
-              </div>
-            </div>
-          </div>
-        </aside>
-
-        {/* Palette right-click context menu */}
-        {paletteContextMenu && (() => {
-          const menuH = 175;
-          const adjustedY = paletteContextMenu.y + menuH > window.innerHeight
-            ? paletteContextMenu.y - menuH
-            : paletteContextMenu.y;
-          return (
-          <div
-            onMouseDown={e => e.stopPropagation()}
-            style={{ position: 'fixed', left: paletteContextMenu.x, top: adjustedY, zIndex: 9000, background: 'var(--bg2)', border: '1px solid var(--border)', borderRadius: 10, boxShadow: '0 8px 24px rgba(0,0,0,0.4)', minWidth: 200, overflow: 'hidden' }}
-          >
-            <div style={{ padding: '7px 12px 6px', fontSize: 11, fontWeight: 700, color: 'var(--text3)', textTransform: 'uppercase', borderBottom: '1px solid var(--border)' }}>{paletteContextMenu.item.label}</div>
-            {[
-              {
-                icon: favoriteComponents.has(paletteContextMenu.item.type) ? <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" strokeWidth="2"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon></svg> : <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon></svg>,
-                label: favoriteComponents.has(paletteContextMenu.item.type) ? 'Remove from Favourites' : 'Add to Favourites',
-                color: '#f59e0b',
-                action: () => { toggleFavorite(paletteContextMenu.item.type); setPaletteContextMenu(null); setIsPaletteHovered(false); }
-              },
-              {
-                icon: <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20"></path></svg>,
-                label: 'Component Documentation',
-                color: 'var(--text)',
-                action: () => {
-                  const doc = COMPONENT_REGISTRY[paletteContextMenu.item.type]?.doc;
-                  if (doc) {
-                    const b = new Blob([doc], { type: 'text/html' });
-                    window.open(URL.createObjectURL(b), '_blank');
-                  } else {
-                    window.open(`https://wokwi.com/docs/parts/${paletteContextMenu.item.type}`, '_blank');
-                  }
-                  setPaletteContextMenu(null); setIsPaletteHovered(false);
-                }
-              },
-              {
-                icon: <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"></path><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"></path></svg>,
-                label: 'Edit a Copy',
-                color: 'var(--text)',
-                action: () => { setShowCreateComponentModal(true); setPaletteContextMenu(null); setIsPaletteHovered(false); }
-              },
-            ].map(({ icon, label, color, action }) => (
-              <button
-                key={label}
-                onClick={action}
-                style={{ display: 'flex', alignItems: 'center', gap: 10, width: '100%', textAlign: 'left', background: 'none', border: 'none', color, padding: '9px 14px', fontSize: 13, cursor: 'pointer', fontFamily: 'inherit' }}
-                onMouseEnter={e => e.currentTarget.style.background = 'var(--card)'}
-                onMouseLeave={e => e.currentTarget.style.background = 'none'}
-              >
-                <span>{icon}</span>{label}
-              </button>
-            ))}
-          </div>
-          );
-        })()}
-
-        {/* Create Component Modal (placeholder) */}
-        {showCreateComponentModal && (
-          <div style={S.modalOverlay} onClick={() => setShowCreateComponentModal(false)}>
-            <div style={S.modalBox} onClick={e => e.stopPropagation()}>
-              <div style={S.modalTitle}>Create Component</div>
-              <p style={{ fontSize: 13, color: 'var(--text2)', lineHeight: 1.6, marginBottom: 16 }}>
-                To create a custom component, build a ZIP package with <code>manifest.json</code>, <code>ui.tsx</code>, <code>logic.ts</code>, and optionally <code>validation.ts</code>, then upload via <strong>Upload ZIP to Test</strong>.
-              </p>
-              <button
-                onClick={() => setShowCreateComponentModal(false)}
-                style={{ padding: '8px 16px', borderRadius: 8, border: 'none', background: 'var(--accent)', color: '#fff', cursor: 'pointer', fontSize: 13, fontWeight: 600 }}>
-                Got it
-              </button>
-            </div>
-          </div>
-        )}
-
-        {/* CANVAS + SVG WIRE LAYER */}
-        <main
-          style={{
-            ...S.canvas,
-            cursor: segDrag ? (segDrag.isHoriz ? 'ns-resize' : 'ew-resize') : wireStart ? 'crosshair' : isCanvasLocked ? 'default' : 'grab',
-            backgroundImage: showGrid
-              ? 'linear-gradient(var(--border) 1px, transparent 1px), linear-gradient(90deg, var(--border) 1px, transparent 1px)'
-              : 'none',
-          }}
-          ref={canvasRef}
-          onDrop={onCanvasDrop}
-          onDragOver={e => { e.preventDefault(); e.dataTransfer.dropEffect = 'copy' }}
-          onMouseDown={e => {
-            if (isCanvasLocked || wireStart || movingComp.current) return;
-            if (e.button !== 0 && e.button !== 1) return;
-            e.preventDefault();
-            didPanRef.current = false;
-            isPanningRef.current = true;
-            panStartRef.current = { x: e.clientX, y: e.clientY, ox: canvasOffsetRef.current.x, oy: canvasOffsetRef.current.y };
-          }}
-          onClick={(e) => {
-            if (didPanRef.current) return;
-            if (wireStart) {
-              const r = canvasRef.current.getBoundingClientRect();
-              const newPt = { x: (e.clientX - r.left - canvasOffsetRef.current.x) / canvasZoom, y: (e.clientY - r.top - canvasOffsetRef.current.y) / canvasZoom };
-              setWireStart(prev => ({ ...prev, waypoints: [...(prev.waypoints || []), newPt] }));
-            } else {
-              setSelected(null)
-              setWireClickPos(null)
-            }
-          }}
-          onMouseMove={e => {
-            if (wireStart && canvasRef.current) {
-              const r = canvasRef.current.getBoundingClientRect()
-              const rawX = (e.clientX - r.left - canvasOffsetRef.current.x) / canvasZoom;
-              const rawY = (e.clientY - r.top - canvasOffsetRef.current.y) / canvasZoom;
-              const snapRadius = 15;
-              let snapped = null;
-              outer: for (const c of components) {
-                if (c.id === wireStart.compId) continue;
-                for (const pin of (PIN_DEFS[c.type] || [])) {
-                  const pp = getPinPos(c.id, pin.id);
-                  if (pp && Math.hypot(pp.x - rawX, pp.y - rawY) < snapRadius) {
-                    snapped = pp; break outer;
-                  }
-                }
-              }
-              setMousePos(snapped || { x: rawX, y: rawY });
-            }
-          }}
-          onDoubleClick={e => {
-            if (wireStart || isRunning) return;
-            // Don't open search if clicking on an input, button, select, textarea, or inside a context menu
-            const tag = e.target.tagName.toLowerCase();
-            if (tag === 'input' || tag === 'textarea' || tag === 'button' || tag === 'select') return;
-            if (e.target.closest('[data-contextmenu]')) return;
-            const rect = canvasRef.current.getBoundingClientRect();
-            const canvasX = (e.clientX - rect.left - canvasOffsetRef.current.x) / canvasZoomRef.current;
-            const canvasY = (e.clientY - rect.top - canvasOffsetRef.current.y) / canvasZoomRef.current;
-            setQuickAdd({ screenX: e.clientX, screenY: e.clientY, canvasX, canvasY });
-            setQuickAddSearch('');
-            setQuickAddIdx(0);
-          }}
-        >
-          {/* Zoom Wrapper — scales all circuit content */}
-          <div style={{
-            position: 'absolute', top: 0, left: 0,
-            width: `${100 / canvasZoom}%`, height: `${100 / canvasZoom}%`,
-            transform: `translate(${canvasOffset.x}px, ${canvasOffset.y}px) scale(${canvasZoom})`, transformOrigin: '0 0',
-          }}>
-            {/* BOTTOM SVG layer for wires (Below Components) */}
-            <svg
-              style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', pointerEvents: 'none', zIndex: 1 }}
-            >
-              {wires.filter(w => w.isBelow === true).map(w => {
-                const fromParts = w.from.split(':')
-                const toParts = w.to.split(':')
-                const p1 = getPinPos(fromParts[0], fromParts[1])
-                const p2 = getPinPos(toParts[0], toParts[1])
-                if (!p1 || !p2) return null
-                const e1 = getPinExitPoint(fromParts[0], fromParts[1]) || p1;
-                const e2 = getPinExitPoint(toParts[0], toParts[1]) || p2;
-                const isSelectedWire = selected === w.id;
-                const wirePath = buildWirePath(p1, e1, e2, p2, w.waypoints);
-
-                return (
-                  <g key={w.id} style={{ cursor: 'pointer' }} onClick={(e) => {
-                    e.stopPropagation();
-                    setSelected(w.id);
-                    const rect = canvasRef.current.getBoundingClientRect();
-                    setWireClickPos({ x: (e.clientX - rect.left - canvasOffsetRef.current.x) / canvasZoomRef.current, y: (e.clientY - rect.top - canvasOffsetRef.current.y) / canvasZoomRef.current });
-                  }} onDoubleClick={e => e.stopPropagation()}>
-                    <path d={wirePath} stroke="transparent" strokeWidth={16} fill="none" style={{ pointerEvents: 'stroke' }} />
-                    <path d={wirePath} stroke={isSelectedWire ? 'var(--orange)' : w.color} strokeWidth={isSelectedWire ? 2.5 : 1.5} fill="none" strokeDasharray={isSelectedWire ? "6 4" : "none"} strokeLinecap="round" opacity={0.6} />
-                    <circle cx={p1.x} cy={p1.y} r={isSelectedWire ? 4 : 3} fill={isSelectedWire ? 'var(--orange)' : w.color} opacity={0.6} />
-                    <circle cx={p2.x} cy={p2.y} r={isSelectedWire ? 4 : 3} fill={isSelectedWire ? 'var(--orange)' : w.color} opacity={0.6} />
-                    {wirepointsEnabled && getWirePoints(p1, e1, e2, p2, w.waypoints).reduce((acc, _, i, arr) => {
-                      // Skip pin-stub segments (first: p1→e1, last: e2→p2) — only show on routing segments
-                      if (i < 1 || i >= arr.length - 2) return acc;
-                      const a = arr[i], b = arr[i + 1];
-                      const segLen = Math.hypot(b.x - a.x, b.y - a.y);
-                      if (segLen < 20) return acc;
-                      const isHoriz = Math.abs(b.y - a.y) < 1;
-                      const midX = (a.x + b.x) / 2, midY = (a.y + b.y) / 2;
-                      acc.push(
-                        <circle key={`sh-${i}`} cx={midX} cy={midY} r={isSelectedWire ? 6 : 4}
-                          fill={isSelectedWire ? '#fff' : 'rgba(255,255,255,0.35)'}
-                          stroke={isSelectedWire ? 'var(--orange)' : w.color} strokeWidth={1.5}
-                          opacity={isSelectedWire ? 1 : 0.55}
-                          style={{ pointerEvents: 'all', cursor: isHoriz ? 'ns-resize' : 'ew-resize' }}
-                          title={isHoriz ? 'Drag up/down to route' : 'Drag left/right to route'}
-                          onMouseDown={ev => {
-                            ev.stopPropagation(); ev.preventDefault();
-                            if (!isSelectedWire) { setSelected(w.id); return; }
-                            const rect = canvasRef.current.getBoundingClientRect();
-                            const mx = (ev.clientX - rect.left - canvasOffsetRef.current.x) / canvasZoomRef.current;
-                            const my = (ev.clientY - rect.top - canvasOffsetRef.current.y) / canvasZoomRef.current;
-                            const dragData = { wireId: w.id, segIdx: i, isHoriz, startMouseCanvas: { x: mx, y: my }, startPts: arr.map(pt => ({ ...pt })), preWires: wires, hasMoved: false };
-                            segDragRef.current = dragData;
-                            setSegDrag(dragData);
-                          }}
-                          onClick={ev => ev.stopPropagation()}
-                          onDoubleClick={ev => {
-                            ev.stopPropagation(); ev.preventDefault();
-                            const newCorners = arr.slice(1, -1)
-                              .filter((_, ci) => ci !== i - 1 && ci !== i)
-                              .map(pt => ({ x: pt.x, y: pt.y, _corner: true }));
-                            saveHistory();
-                            setWires(prev => prev.map(ww => ww.id === w.id ? { ...ww, waypoints: newCorners } : ww));
-                          }}
-                        />
-                      );
-                      return acc;
-                    }, [])}
-                  </g>
-                )
-              })}
-            </svg>
-
-            {/* TOP SVG layer for wires (Above Components) & Context Menu */}
-            <svg
-              ref={svgRef}
-              style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', pointerEvents: 'none', zIndex: 10 }}
-            >
-              {/* Placed wires (Top layer) */}
-              {wires.filter(w => w.isBelow !== true).map(w => {
-                const fromParts = w.from.split(':')
-                const toParts = w.to.split(':')
-                const p1 = getPinPos(fromParts[0], fromParts[1])
-                const p2 = getPinPos(toParts[0], toParts[1])
-                if (!p1 || !p2) return null
-                const e1 = getPinExitPoint(fromParts[0], fromParts[1]) || p1;
-                const e2 = getPinExitPoint(toParts[0], toParts[1]) || p2;
-                const isSelectedWire = selected === w.id;
-                const wirePath = buildWirePath(p1, e1, e2, p2, w.waypoints);
-
-                return (
-                  <g key={w.id} style={{ cursor: 'pointer' }} onClick={(e) => {
-                    e.stopPropagation();
-                    setSelected(w.id);
-                    const rect = canvasRef.current.getBoundingClientRect();
-                    setWireClickPos({ x: (e.clientX - rect.left - canvasOffsetRef.current.x) / canvasZoomRef.current, y: (e.clientY - rect.top - canvasOffsetRef.current.y) / canvasZoomRef.current });
-                  }} onDoubleClick={e => e.stopPropagation()}>
-                    <path d={wirePath} stroke="transparent" strokeWidth={16} fill="none" style={{ pointerEvents: 'stroke' }} />
-                    <path d={wirePath} stroke={isSelectedWire ? 'var(--orange)' : w.color} strokeWidth={isSelectedWire ? 2.3 : 1.3} fill="none" strokeDasharray={isSelectedWire ? "6 4" : "none"} strokeLinecap="round" opacity={0.9} />
-                    <circle cx={p1.x} cy={p1.y} r={isSelectedWire ? 3 : 2} fill={isSelectedWire ? 'var(--orange)' : w.color} />
-                    <circle cx={p2.x} cy={p2.y} r={isSelectedWire ? 3 : 2} fill={isSelectedWire ? 'var(--orange)' : w.color} />
-                    {wirepointsEnabled && getWirePoints(p1, e1, e2, p2, w.waypoints).reduce((acc, _, i, arr) => {
-                      // Skip pin-stub segments (first: p1→e1, last: e2→p2) — only show on routing segments
-                      if (i < 1 || i >= arr.length - 2) return acc;
-                      const a = arr[i], b = arr[i + 1];
-                      const segLen = Math.hypot(b.x - a.x, b.y - a.y);
-                      if (segLen < 20) return acc;
-                      const isHoriz = Math.abs(b.y - a.y) < 1;
-                      const midX = (a.x + b.x) / 2, midY = (a.y + b.y) / 2;
-                      acc.push(
-                        <circle key={`sh-${i}`} cx={midX} cy={midY} r={isSelectedWire ? 6 : 4}
-                          fill={isSelectedWire ? '#fff' : 'rgba(255,255,255,0.35)'}
-                          stroke={isSelectedWire ? 'var(--orange)' : w.color} strokeWidth={1.5}
-                          opacity={isSelectedWire ? 1 : 0.55}
-                          style={{ pointerEvents: 'all', cursor: isHoriz ? 'ns-resize' : 'ew-resize' }}
-                          title={isHoriz ? 'Drag up/down to route' : 'Drag left/right to route'}
-                          onMouseDown={ev => {
-                            ev.stopPropagation(); ev.preventDefault();
-                            if (!isSelectedWire) { setSelected(w.id); return; }
-                            const rect = canvasRef.current.getBoundingClientRect();
-                            const mx = (ev.clientX - rect.left - canvasOffsetRef.current.x) / canvasZoomRef.current;
-                            const my = (ev.clientY - rect.top - canvasOffsetRef.current.y) / canvasZoomRef.current;
-                            const dragData = { wireId: w.id, segIdx: i, isHoriz, startMouseCanvas: { x: mx, y: my }, startPts: arr.map(pt => ({ ...pt })), preWires: wires, hasMoved: false };
-                            segDragRef.current = dragData;
-                            setSegDrag(dragData);
-                          }}
-                          onClick={ev => ev.stopPropagation()}
-                          onDoubleClick={ev => {
-                            ev.stopPropagation(); ev.preventDefault();
-                            const newCorners = arr.slice(1, -1)
-                              .filter((_, ci) => ci !== i - 1 && ci !== i)
-                              .map(pt => ({ x: pt.x, y: pt.y, _corner: true }));
-                            saveHistory();
-                            setWires(prev => prev.map(ww => ww.id === w.id ? { ...ww, waypoints: newCorners } : ww));
-                          }}
-                        />
-                      );
-                      return acc;
-                    }, [])}
-                  </g>
-                )
-              })}
-
-              {/* Preview wire while drawing */}
-              {wireStart && (
-                <path
-                  d={multiRoutePath({ x: wireStart.x, y: wireStart.y }, mousePos, wireStart.waypoints)}
-                  stroke="var(--orange)"
-                  strokeWidth={2}
-                  strokeDasharray="6 4"
-                  fill="none"
-                  strokeLinecap="round"
-                  opacity={0.8}
-                />
-              )}
-            </svg>
-
-            {/* Component Context Menu — rendered at canvas level to avoid overflow:hidden clipping */}
-            {(() => {
-              const comp = components.find(c => c.id === selected);
-              if (!comp) return null;
-              const reg = COMPONENT_REGISTRY[comp.type];
-              if (!reg?.ContextMenu) return null;
-              const showDuringRun = !!reg.contextMenuDuringRun || !!reg.contextMenuOnlyDuringRun;
-              if (isRunning && !showDuringRun) return null;
-              if (!isRunning && reg.contextMenuOnlyDuringRun) return null;
-              return (
-                <div key={`cmenu-${comp.id}`} data-contextmenu="true" style={{
-                  position: 'absolute',
-                  left: comp.x + comp.w / 2,
-                  top: comp.y - 14,
-                  transform: 'translateX(-50%) translateY(-100%)',
-                  background: 'var(--bg2)', border: '1px solid var(--border)',
-                  display: 'flex', alignItems: 'center', gap: 8,
-                  padding: '6px 10px', borderRadius: '10px',
-                  boxShadow: '0 8px 24px rgba(0,0,0,0.6)', cursor: 'default',
-                  pointerEvents: 'all', whiteSpace: 'nowrap', zIndex: 200
-                }}
-                  onMouseDown={e => e.stopPropagation()}
-                  onClick={e => e.stopPropagation()}
-                  onDoubleClick={e => e.stopPropagation()}
-                >
-                  {React.createElement(reg.ContextMenu, {
-                    attrs: getComponentStateAttrs(comp),
-                    onUpdate: (key, value) => updateComponentAttr(comp.id, key, value)
-                  })}
-                  <div style={{ position: 'absolute', bottom: -6, left: '50%', transform: 'translateX(-50%)', width: 0, height: 0, borderLeft: '6px solid transparent', borderRight: '6px solid transparent', borderTop: '6px solid var(--border)' }} />
-                  <div style={{ position: 'absolute', bottom: -5, left: '50%', transform: 'translateX(-50%)', width: 0, height: 0, borderLeft: '5px solid transparent', borderRight: '5px solid transparent', borderTop: '5px solid var(--bg2)' }} />
-                </div>
-              );
-            })()}
-
-            {/* HTML Overlay for Wire Context Menus (Bypasses SVG foreignObject event bugs) */}
-            {(() => {
-              const w = wires.find(w => w.id === selected);
-              if (!w || isRunning) return null;
-
-              const fromParts = w.from.split(':')
-              const toParts = w.to.split(':')
-              const p1 = getPinPos(fromParts[0], fromParts[1])
-              const p2 = getPinPos(toParts[0], toParts[1])
-              if (!p1 || !p2) return null
-
-              // Use click position, fall back to wire midpoint
-              const pts = [p1, ...(w.waypoints || []), p2];
-              const midPt = pts[Math.floor(pts.length / 2)];
-              const menuPos = wireClickPos || midPt;
-
-              // Build connection label — "LED [anode]" style, no instance number
-              const fromComp = components.find(c => c.id === fromParts[0]);
-              const toComp = components.find(c => c.id === toParts[0]);
-              const fromLabel = `${fromComp?.label || fromParts[0]} [${w.fromLabel || fromParts[1]}]`;
-              const toLabel = `${toComp?.label || toParts[0]} [${w.toLabel || toParts[1]}]`;
-
-              return (
-                <div key={`menu-${w.id}`} style={{
-                  position: 'absolute',
-                  left: menuPos.x,
-                  top: menuPos.y - 8,
-                  transform: 'translateX(-50%) translateY(-100%)',
-                  zIndex: 50,
-                  background: 'var(--bg2)', border: '1px solid var(--border)',
-                  display: 'flex', flexDirection: 'column', gap: 6,
-                  padding: '8px 10px', borderRadius: '10px', boxShadow: '0 8px 24px rgba(0,0,0,0.6)', cursor: 'default',
-                  minWidth: 180,
-                }}
-                  onPointerDown={e => e.stopPropagation()}
-                  onClick={e => e.stopPropagation()}>
-                  {/* Row 1: connection info — two lines, centered */}
-                  <div style={{ fontFamily: 'JetBrains Mono, monospace', lineHeight: 1.5, textAlign: 'center' }}
-                    title={`${fromLabel} → ${toLabel}`}>
-                    <div style={{ fontSize: 9, color: 'var(--text2)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: 200 }}>{fromLabel}</div>
-                    <div style={{ fontSize: 9, color: 'var(--text2)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: 200 }}>{toLabel}</div>
-                  </div>
-                  {/* Row 2: controls — centered */}
-                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8 }}>
-                    <input type="color" value={w.color} onChange={e => updateWireColor(w.id, e.target.value)} style={{ width: 22, height: 22, padding: 0, border: 'none', cursor: 'pointer', background: 'transparent', borderRadius: 4 }} title="Change Color" />
-                    <div style={{ width: 1, height: 20, background: 'var(--border)' }} />
-                    <button
-                      style={{ background: 'var(--card)', border: '1px solid var(--border)', color: 'var(--text)', cursor: 'pointer', fontSize: 16, padding: '2px 6px', borderRadius: 6, display: 'flex', alignItems: 'center' }}
-                      onClick={(e) => { e.stopPropagation(); toggleWireLayer(w.id); }}
-                      onPointerDown={(e) => { e.stopPropagation(); }}
-                      title={w.isBelow ? "Bring to Front" : "Send to Back"}
-                    >
-                      {w.isBelow ? '↑' : '↓'}
-                    </button>
-                    <button
-                      style={{ background: 'var(--card)', border: '1px solid var(--border)', color: 'var(--text)', cursor: 'pointer', fontSize: 13, padding: '4px 7px', borderRadius: 6, display: 'flex', alignItems: 'center' }}
-                      title="Reset route to auto"
-                      onPointerDown={e => e.stopPropagation()}
-                      onClick={e => {
-                        e.stopPropagation();
-                        saveHistory();
-                        setWires(prev => prev.map(ww => ww.id === w.id ? { ...ww, waypoints: [] } : ww));
-                      }}
-                    >↺</button>
-                    <button style={{ background: 'var(--red)', border: 'none', color: '#fff', cursor: 'pointer', fontSize: 13, padding: '4px 8px', borderRadius: 6, fontWeight: 700, display: 'flex', alignItems: 'center', gap: 4 }} onPointerDown={(e) => { e.stopPropagation(); deleteWire(w.id); }} onClick={(e) => { e.stopPropagation(); deleteWire(w.id); }} title="Delete Wire">✕</button>
-                  </div>
-                  <div style={{ position: 'absolute', bottom: -6, left: '50%', transform: 'translateX(-50%)', width: 0, height: 0, borderLeft: '6px solid transparent', borderRight: '6px solid transparent', borderTop: '6px solid var(--border)' }} />
-                  <div style={{ position: 'absolute', bottom: -5, left: '50%', transform: 'translateX(-50%)', width: 0, height: 0, borderLeft: '5px solid transparent', borderRight: '5px solid transparent', borderTop: '5px solid var(--bg2)' }} />
-                </div>
-              )
-            })()}
-
-            {/* Empty state */}
-            {components.length === 0 && (
-              <div style={S.emptyState}>
-                <div style={{ fontSize: 52, marginBottom: 16 }}>🔌</div>
-                <p style={{ fontSize: 16, marginBottom: 8 }}>Drag components from the left panel</p>
-                <p style={{ fontSize: 12, color: 'var(--text3)', fontFamily: 'JetBrains Mono, monospace' }}>
-                  Arduino Uno · LED · Resistor · Button · Servo · LCD
-                </p>
-              </div>
-            )}
-
-            {/* Components */}
-            {components.map(comp => {
-              const pins = PIN_DEFS[comp.type] || []
-              const hasError = errorCompIds.has(comp.id)
-              const isSelected = selected === comp.id
-              return (
-                <div
-                  key={comp.id}
-                  style={{
-                    position: 'absolute',
-                    left: comp.x, top: comp.y,
-                    width: comp.w, height: comp.h,
-                    zIndex: isSelected ? 5 : 2,
-                    userSelect: 'none',
-                    pointerEvents: 'none', // Clicks pass through the manifest wrapper
-                    transform: comp.rotation ? `rotate(${comp.rotation}deg)` : undefined,
-                    transformOrigin: 'center center',
-                  }}
-                >
-                  {/* Hit Box — captures selection and drag only within BOUNDS */}
-                  {(() => {
-                    const getBounds = () => {
-                      const reg = COMPONENT_REGISTRY[comp.type];
-                      if (!reg) return { x: 0, y: 0, w: comp.w, h: comp.h };
-                      if (typeof reg.BOUNDS === 'function') return reg.BOUNDS(getComponentStateAttrs(comp));
-                      return reg.BOUNDS || { x: 0, y: 0, w: comp.w, h: comp.h };
-                    };
-                    const b = getBounds();
-                    return (
-                      <div
-                        style={{
-                          position: 'absolute',
-                          left: b.x, top: b.y,
-                          width: b.w, height: b.h,
-                          cursor: wireStart ? 'crosshair' : 'move',
-                          pointerEvents: 'auto',
-                          zIndex: 0, // Below pins and interactive UI elements
-                        }}
-                        onMouseDown={e => onCompMouseDown(e, comp.id)}
-                        onClick={e => onCompClick(e, comp.id)}
-                        onDoubleClick={e => e.stopPropagation()}
-                      />
-                    );
-                  })()}
-
-                  {/* Selection ring — uses BOUNDS from ui.tsx for precise sizing */}
-                  {isSelected && (() => {
-                    const getBounds = () => {
-                      const reg = COMPONENT_REGISTRY[comp.type];
-                      if (!reg) return { x: 0, y: 0, w: comp.w, h: comp.h };
-                      if (typeof reg.BOUNDS === 'function') return reg.BOUNDS(getComponentStateAttrs(comp));
-                      return reg.BOUNDS || { x: 0, y: 0, w: comp.w, h: comp.h };
-                    };
-                    const b = getBounds();
-                    return (
-                      <div style={{
-                        position: 'absolute',
-                        left: b.x - 6, top: b.y - 6,
-                        width: b.w + 12, height: b.h + 12,
-                        borderRadius: 8,
-                        border: '2px solid var(--accent)',
-                        boxShadow: '0 0 16px var(--glow)',
-                        pointerEvents: 'none', zIndex: 10,
-                      }} />
-                    );
-                  })()}
-                  {/* Error ring — uses BOUNDS from ui.tsx for precise sizing */}
-                  {hasError && (() => {
-                    const getBounds = () => {
-                      const reg = COMPONENT_REGISTRY[comp.type];
-                      if (!reg) return { x: 0, y: 0, w: comp.w, h: comp.h };
-                      if (typeof reg.BOUNDS === 'function') return reg.BOUNDS(getComponentStateAttrs(comp));
-                      return reg.BOUNDS || { x: 0, y: 0, w: comp.w, h: comp.h };
-                    };
-                    const b = getBounds();
-                    return (
-                      <div style={{
-                        position: 'absolute',
-                        left: b.x - 6, top: b.y - 6,
-                        width: b.w + 12, height: b.h + 12,
-                        borderRadius: 8,
-                        border: '2px solid var(--red)',
-                        boxShadow: '0 0 16px rgba(255,68,68,.4)',
-                        pointerEvents: 'none', zIndex: 10,
-                      }} />
-                    );
-                  })()}
-
-                  {/* Component Render — wrapped to allow pass-through to Hit Box */}
-                  <div style={{ pointerEvents: 'none', position: 'absolute', inset: 0, zIndex: 1 }}>
-                    {COMPONENT_REGISTRY[comp.type] ? (
-                      // Local UI component rendering SVG
-                      React.createElement(COMPONENT_REGISTRY[comp.type].UI, {
-                        state: oopStates[comp.id] || {},
-                        attrs: getComponentStateAttrs(comp),
-                        isRunning: isRunning
-                      })
-                    ) : (
-                      // Fallback for unsupported components (if any left)
-                      <div
-                        style={{ width: '100%', height: '100%', pointerEvents: 'none', background: '#444', border: '1px solid #777' }}
-                        ref={el => {
-                          if (comp.type === 'wokwi-neopixel-matrix' && el) {
-                            neopixelRefs.current[comp.id] = el;
-                          }
-                        }}
-                        dangerouslySetInnerHTML={{
-                          __html: `<${comp.type} ${Object.entries(getComponentStateAttrs(comp)).map(([k, v]) => `${k}="${v}"`).join(' ')}></${comp.type}>`,
-                        }}
-                      />
-                    )}
-                  </div>
-
-                  {/* Pins */}
-                  {pins.map(pin => {
-                    const pinStrRef = `${comp.id}:${pin.id}`;
-                    const isHovered = hoveredPin === pinStrRef;
-                    const isWireStartPin = wireStart?.compId === comp.id && wireStart?.pinId === pin.id;
-
-                    // Check if a wire is connected to this pin
-                    const connectedWire = wires.find(w => w.from === pinStrRef || w.to === pinStrRef);
-                    const pinColor = connectedWire ? connectedWire.color : (isWireStartPin || isHovered ? '#f1c40f' : 'rgba(255,255,255,0.2)');
-                    const pinBorder = connectedWire ? connectedWire.color : (isHovered || isWireStartPin ? '#fff' : 'rgba(255,255,255,0.8)');
-
-                    return (
-                      <div
-                        key={pin.id}
-                        title={`${pin.description || pin.id} — click to wire`}
-                        style={{
-                          position: 'absolute',
-                          left: pin.x, top: pin.y,
-                          width: 5, height: 5,
-                          background: pinColor,
-                          border: `1px solid ${pinBorder}`,
-                          borderRadius: '0%', /* matching task3.html */
-                          cursor: 'crosshair',
-                          zIndex: isHovered ? 30 : 20, /* matching task3.html hover and port z-index */
-                          transform: `translate(-50%, -50%)${isHovered ? ' scale(1.5)' : ''}`, /* matching task3.html scale */
-                          transition: '0.2s', /* matching task3.html transition */
-                          pointerEvents: 'all', /* Fix hit detection */
-                        }}
-                        onMouseEnter={() => setHoveredPin(pinStrRef)}
-                        onMouseLeave={() => setHoveredPin(null)}
-                        onClick={e => onPinClick(e, comp.id, pin.id, pin.description || pin.id)}
-                      >
-                        {/* Pin label tooltip */}
-                        {isHovered && (
-                          <div style={{
-                            position: 'absolute', bottom: 18, left: '50%',
-                            transform: 'translateX(-50%)',
-                            background: '#111', color: '#fff',
-                            padding: '4px 8px', borderRadius: 4,
-                            fontSize: 10, whiteSpace: 'nowrap', zIndex: 9999,
-                            pointerEvents: 'none', border: '1px solid #444',
-                            boxShadow: '0 2px 5px rgba(0,0,0,0.5)',
-                          }}>
-                            {pin.description || pin.id}
+                      ) : (
+                        /* LIST VIEW */
+                        filteredItems.map(item => (
+                          <div
+                            key={item.type}
+                            draggable
+                            onDragStart={e => onPaletteDragStart(e, item)}
+                            onClick={() => { addComponentAtCenter(item); setSelectedPaletteItem({ ...item, group: group.group }); }}
+                            onContextMenu={e => { e.preventDefault(); e.stopPropagation(); setPaletteContextMenu({ x: e.clientX, y: e.clientY, item: { ...item, group: group.group } }); }}
+                            style={{ padding: '4px 8px', borderRadius: 6, border: '1px solid var(--border)', background: 'var(--card)', cursor: 'pointer', userSelect: 'none', marginBottom: 3, borderLeft: `3px solid ${groupColor}`, transition: 'all .15s' }}
+                            onMouseEnter={e => { e.currentTarget.style.background = 'var(--bg3)'; }}
+                            onMouseLeave={e => { e.currentTarget.style.background = 'var(--card)'; }}
+                          >
+                            <div style={{ fontWeight: 600, fontSize: 11, color: 'var(--text)', marginBottom: 1 }}>{item.label}</div>
+                            <div style={{ fontSize: 9, color: 'var(--text3)', lineHeight: 1.3 }}>
+                              {COMPONENT_REGISTRY[item.type]?.manifest?.description || COMPONENT_DESCRIPTIONS[item.type] || `${item.type} component`}
+                            </div>
                           </div>
-                        )}
-                      </div>
-                    )
-                  })}
-
-                  {/* Component label */}
-                  <div style={{
-                    position: 'absolute',
-                    top: (() => {
-                      const reg = COMPONENT_REGISTRY[comp.type];
-                      const b = typeof reg?.BOUNDS === 'function'
-                        ? reg.BOUNDS(getComponentStateAttrs(comp))
-                        : (reg?.BOUNDS || { x: 0, y: 0, w: comp.w, h: comp.h });
-                      return b.y + b.h + 4;
-                    })(),
-                    left: (() => {
-                      const reg = COMPONENT_REGISTRY[comp.type];
-                      const b = typeof reg?.BOUNDS === 'function'
-                        ? reg.BOUNDS(getComponentStateAttrs(comp))
-                        : (reg?.BOUNDS || { x: 0, y: 0, w: comp.w, h: comp.h });
-                      return b.x + b.w / 2;
-                    })(),
-                    transform: 'translateX(-50%)',
-                    fontSize: 10, color: hasError ? 'var(--red)' : 'var(--text3)',
-                    whiteSpace: 'nowrap', fontFamily: 'JetBrains Mono, monospace',
-                    pointerEvents: 'none',
-                  }}>
-                    {comp.label}
-                  </div>
-
-                </div>
-              )
-            })}
-          </div>{/* end zoom wrapper */}
-
-          {/* Component Description Panel — shows info of canvas-selected component */}
-          {showComponentDesc && selectedComponentInfo && (
-            <div
-              onClick={e => e.stopPropagation()}
-              onMouseDown={e => e.stopPropagation()}
-              style={{ position: 'absolute', top: 12, right: 12, zIndex: 90, width: 220, background: 'var(--bg2)', border: '1px solid var(--border)', borderRadius: 12, boxShadow: '0 8px 24px rgba(0,0,0,0.35)', overflow: 'hidden' }}
-            >
-              {/* Header */}
-              <div style={{ padding: '10px 12px 8px', borderBottom: '1px solid var(--border)' }}>
-                <div style={{ fontSize: 13, fontWeight: 700, color: 'var(--text)', marginBottom: 3 }}>{selectedComponentInfo.label}</div>
-                <div style={{ display: 'inline-block', fontSize: 10, color: 'var(--text3)', background: `${GROUP_COLORS[selectedComponentInfo.group] || 'var(--accent)'}22`, border: `1px solid ${GROUP_COLORS[selectedComponentInfo.group] || 'var(--accent)'}55`, borderRadius: 4, padding: '1px 6px', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
-                  {selectedComponentInfo.group}
+                        ))
+                      )}
+                    </div>
+                  );
+                })}
+                <div key="palette-tip" style={S.paletteTip}>
+                  Click or drag → drop to place · Del removes selected
                 </div>
               </div>
+            </div>
+          </aside>
 
-              {/* Description */}
-              <div style={{ padding: '10px 12px 8px', fontSize: 12, color: 'var(--text2)', lineHeight: 1.6 }}>
-                {COMPONENT_REGISTRY[selectedComponentInfo.type]?.manifest?.description || COMPONENT_DESCRIPTIONS[selectedComponentInfo.type] || `${selectedComponentInfo.type} component`}
-              </div>
-
-              {/* Doc link */}
-              <div style={{ padding: '0 12px 10px' }}>
-                <button
-                  onClick={() => {
-                    const doc = COMPONENT_REGISTRY[selectedComponentInfo.type]?.doc;
-                    if (doc) {
-                      const b = new Blob([doc], { type: 'text/html' });
-                      window.open(URL.createObjectURL(b), '_blank');
-                    } else {
-                      window.open(`https://wokwi.com/docs/parts/${selectedComponentInfo.type}`, '_blank');
+          {/* Palette right-click context menu */}
+          {paletteContextMenu && (() => {
+            const menuH = 175;
+            const adjustedY = paletteContextMenu.y + menuH > window.innerHeight
+              ? paletteContextMenu.y - menuH
+              : paletteContextMenu.y;
+            return (
+              <div
+                onMouseDown={e => e.stopPropagation()}
+                style={{ position: 'fixed', left: paletteContextMenu.x, top: adjustedY, zIndex: 9000, background: 'var(--bg2)', border: '1px solid var(--border)', borderRadius: 10, boxShadow: '0 8px 24px rgba(0,0,0,0.4)', minWidth: 200, overflow: 'hidden' }}
+              >
+                <div style={{ padding: '7px 12px 6px', fontSize: 11, fontWeight: 700, color: 'var(--text3)', textTransform: 'uppercase', borderBottom: '1px solid var(--border)' }}>{paletteContextMenu.item.label}</div>
+                {[
+                  {
+                    icon: favoriteComponents.has(paletteContextMenu.item.type) ? <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" strokeWidth="2"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon></svg> : <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon></svg>,
+                    label: favoriteComponents.has(paletteContextMenu.item.type) ? 'Remove from Favourites' : 'Add to Favourites',
+                    color: '#f59e0b',
+                    action: () => { toggleFavorite(paletteContextMenu.item.type); setPaletteContextMenu(null); setIsPaletteHovered(false); }
+                  },
+                  {
+                    icon: <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20"></path></svg>,
+                    label: 'Component Documentation',
+                    color: 'var(--text)',
+                    action: () => {
+                      const doc = COMPONENT_REGISTRY[paletteContextMenu.item.type]?.doc;
+                      if (doc) {
+                        const b = new Blob([doc], { type: 'text/html' });
+                        window.open(URL.createObjectURL(b), '_blank');
+                      } else {
+                        window.open(`https://wokwi.com/docs/parts/${paletteContextMenu.item.type}`, '_blank');
+                      }
+                      setPaletteContextMenu(null); setIsPaletteHovered(false);
                     }
-                  }}
-                  style={{ display: 'flex', alignItems: 'center', gap: 6, padding: '5px 10px', borderRadius: 7, border: '1px solid var(--border)', background: 'var(--card)', color: 'var(--text2)', cursor: 'pointer', fontSize: 11 }}>
-                  📖 Component Documentation
+                  },
+                  {
+                    icon: <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"></path><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"></path></svg>,
+                    label: 'Edit a Copy',
+                    color: 'var(--text)',
+                    action: () => { setShowCreateComponentModal(true); setPaletteContextMenu(null); setIsPaletteHovered(false); }
+                  },
+                ].map(({ icon, label, color, action }) => (
+                  <button
+                    key={label}
+                    onClick={action}
+                    style={{ display: 'flex', alignItems: 'center', gap: 10, width: '100%', textAlign: 'left', background: 'none', border: 'none', color, padding: '9px 14px', fontSize: 13, cursor: 'pointer', fontFamily: 'inherit' }}
+                    onMouseEnter={e => e.currentTarget.style.background = 'var(--card)'}
+                    onMouseLeave={e => e.currentTarget.style.background = 'none'}
+                  >
+                    <span>{icon}</span>{label}
+                  </button>
+                ))}
+              </div>
+            );
+          })()}
+
+          {/* Create Component Modal (placeholder) */}
+          {showCreateComponentModal && (
+            <div style={S.modalOverlay} onClick={() => setShowCreateComponentModal(false)}>
+              <div style={S.modalBox} onClick={e => e.stopPropagation()}>
+                <div style={S.modalTitle}>Create Component</div>
+                <p style={{ fontSize: 13, color: 'var(--text2)', lineHeight: 1.6, marginBottom: 16 }}>
+                  To create a custom component, build a ZIP package with <code>manifest.json</code>, <code>ui.tsx</code>, <code>logic.ts</code>, and optionally <code>validation.ts</code>, then upload via <strong>Upload ZIP to Test</strong>.
+                </p>
+                <button
+                  onClick={() => setShowCreateComponentModal(false)}
+                  style={{ padding: '8px 16px', borderRadius: 8, border: 'none', background: 'var(--accent)', color: '#fff', cursor: 'pointer', fontSize: 13, fontWeight: 600 }}>
+                  Got it
                 </button>
               </div>
             </div>
           )}
 
-          {/* Canvas Zoom Toolbar — anchored inside canvas so it moves with code panel resize */}
-          <div
-            style={{ position: 'absolute', bottom: 12, right: 12, zIndex: 100, display: 'flex', alignItems: 'center', gap: 4, background: 'var(--bg2)', border: '1px solid var(--border)', borderRadius: 10, padding: '4px 6px', boxShadow: '0 4px 16px rgba(0,0,0,0.4)' }}
-            onClick={e => e.stopPropagation()}
-            onMouseDown={e => e.stopPropagation()}
+          {/* CANVAS + SVG WIRE LAYER */}
+          <main
+            style={{
+              ...S.canvas,
+              cursor: segDrag ? (segDrag.isHoriz ? 'ns-resize' : 'ew-resize') : wireStart ? 'crosshair' : isCanvasLocked ? 'default' : 'grab',
+              backgroundImage: showGrid
+                ? 'linear-gradient(var(--border) 1px, transparent 1px), linear-gradient(90deg, var(--border) 1px, transparent 1px)'
+                : 'none',
+            }}
+            ref={canvasRef}
+            onDrop={onCanvasDrop}
+            onDragOver={e => { e.preventDefault(); e.dataTransfer.dropEffect = 'copy' }}
+            onMouseDown={e => {
+              if (isCanvasLocked || wireStart || movingComp.current) return;
+              if (e.button !== 0 && e.button !== 1) return;
+              e.preventDefault();
+              didPanRef.current = false;
+              isPanningRef.current = true;
+              panStartRef.current = { x: e.clientX, y: e.clientY, ox: canvasOffsetRef.current.x, oy: canvasOffsetRef.current.y };
+            }}
+            onClick={(e) => {
+              if (didPanRef.current) return;
+              if (wireStart) {
+                const r = canvasRef.current.getBoundingClientRect();
+                const newPt = { x: (e.clientX - r.left - canvasOffsetRef.current.x) / canvasZoom, y: (e.clientY - r.top - canvasOffsetRef.current.y) / canvasZoom };
+                setWireStart(prev => ({ ...prev, waypoints: [...(prev.waypoints || []), newPt] }));
+              } else {
+                setSelected(null)
+                setWireClickPos(null)
+              }
+            }}
+            onMouseMove={e => {
+              if (wireStart && canvasRef.current) {
+                const r = canvasRef.current.getBoundingClientRect()
+                const rawX = (e.clientX - r.left - canvasOffsetRef.current.x) / canvasZoom;
+                const rawY = (e.clientY - r.top - canvasOffsetRef.current.y) / canvasZoom;
+                const snapRadius = 15;
+                let snapped = null;
+                outer: for (const c of components) {
+                  if (c.id === wireStart.compId) continue;
+                  for (const pin of (PIN_DEFS[c.type] || [])) {
+                    const pp = getPinPos(c.id, pin.id);
+                    if (pp && Math.hypot(pp.x - rawX, pp.y - rawY) < snapRadius) {
+                      snapped = pp; break outer;
+                    }
+                  }
+                }
+                setMousePos(snapped || { x: rawX, y: rawY });
+              }
+            }}
+            onDoubleClick={e => {
+              if (wireStart || isRunning) return;
+              // Don't open search if clicking on an input, button, select, textarea, or inside a context menu
+              const tag = e.target.tagName.toLowerCase();
+              if (tag === 'input' || tag === 'textarea' || tag === 'button' || tag === 'select') return;
+              if (e.target.closest('[data-contextmenu]')) return;
+              const rect = canvasRef.current.getBoundingClientRect();
+              const canvasX = (e.clientX - rect.left - canvasOffsetRef.current.x) / canvasZoomRef.current;
+              const canvasY = (e.clientY - rect.top - canvasOffsetRef.current.y) / canvasZoomRef.current;
+              setQuickAdd({ screenX: e.clientX, screenY: e.clientY, canvasX, canvasY });
+              setQuickAddSearch('');
+              setQuickAddIdx(0);
+            }}
           >
-            <button
-              className="zoom-btn"
-              onClick={() => setCanvasZoom(z => Math.max(0.25, parseFloat((z - 0.25).toFixed(2))))}
-              style={{ background: 'none', border: 'none', color: 'var(--text)', cursor: 'pointer', lineHeight: 1, padding: '4px 7px', borderRadius: 6, display: 'flex', alignItems: 'center' }}
-              title="Zoom Out"
-            >
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round">
-                <circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/>
-                <line x1="8" y1="11" x2="14" y2="11"/>
+            {/* Zoom Wrapper — scales all circuit content */}
+            <div style={{
+              position: 'absolute', top: 0, left: 0,
+              width: `${100 / canvasZoom}%`, height: `${100 / canvasZoom}%`,
+              transform: `translate(${canvasOffset.x}px, ${canvasOffset.y}px) scale(${canvasZoom})`, transformOrigin: '0 0',
+            }}>
+              {/* BOTTOM SVG layer for wires (Below Components) */}
+              <svg
+                style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', pointerEvents: 'none', zIndex: 1 }}
+              >
+                {wires.filter(w => w.isBelow === true).map(w => {
+                  const fromParts = w.from.split(':')
+                  const toParts = w.to.split(':')
+                  const p1 = getPinPos(fromParts[0], fromParts[1])
+                  const p2 = getPinPos(toParts[0], toParts[1])
+                  if (!p1 || !p2) return null
+                  const e1 = getPinExitPoint(fromParts[0], fromParts[1]) || p1;
+                  const e2 = getPinExitPoint(toParts[0], toParts[1]) || p2;
+                  const isSelectedWire = selected === w.id;
+                  const wirePath = buildWirePath(p1, e1, e2, p2, w.waypoints);
+
+                  return (
+                    <g key={w.id} style={{ cursor: 'pointer' }} onClick={(e) => {
+                      e.stopPropagation();
+                      setSelected(w.id);
+                      const rect = canvasRef.current.getBoundingClientRect();
+                      setWireClickPos({ x: (e.clientX - rect.left - canvasOffsetRef.current.x) / canvasZoomRef.current, y: (e.clientY - rect.top - canvasOffsetRef.current.y) / canvasZoomRef.current });
+                    }} onDoubleClick={e => e.stopPropagation()}>
+                      <path d={wirePath} stroke="transparent" strokeWidth={16} fill="none" style={{ pointerEvents: 'stroke' }} />
+                      <path d={wirePath} stroke={isSelectedWire ? 'var(--orange)' : w.color} strokeWidth={isSelectedWire ? 2.5 : 1.5} fill="none" strokeDasharray={isSelectedWire ? "6 4" : "none"} strokeLinecap="round" opacity={0.6} />
+                      <circle cx={p1.x} cy={p1.y} r={isSelectedWire ? 4 : 3} fill={isSelectedWire ? 'var(--orange)' : w.color} opacity={0.6} />
+                      <circle cx={p2.x} cy={p2.y} r={isSelectedWire ? 4 : 3} fill={isSelectedWire ? 'var(--orange)' : w.color} opacity={0.6} />
+                      {wirepointsEnabled && getWirePoints(p1, e1, e2, p2, w.waypoints).reduce((acc, _, i, arr) => {
+                        // Skip pin-stub segments (first: p1→e1, last: e2→p2) — only show on routing segments
+                        if (i < 1 || i >= arr.length - 2) return acc;
+                        const a = arr[i], b = arr[i + 1];
+                        const segLen = Math.hypot(b.x - a.x, b.y - a.y);
+                        if (segLen < 20) return acc;
+                        const isHoriz = Math.abs(b.y - a.y) < 1;
+                        const midX = (a.x + b.x) / 2, midY = (a.y + b.y) / 2;
+                        acc.push(
+                          <circle key={`sh-${i}`} cx={midX} cy={midY} r={isSelectedWire ? 6 : 4}
+                            fill={isSelectedWire ? '#fff' : 'rgba(255,255,255,0.35)'}
+                            stroke={isSelectedWire ? 'var(--orange)' : w.color} strokeWidth={1.5}
+                            opacity={isSelectedWire ? 1 : 0.55}
+                            style={{ pointerEvents: 'all', cursor: isHoriz ? 'ns-resize' : 'ew-resize' }}
+                            title={isHoriz ? 'Drag up/down to route' : 'Drag left/right to route'}
+                            onMouseDown={ev => {
+                              ev.stopPropagation(); ev.preventDefault();
+                              if (!isSelectedWire) { setSelected(w.id); return; }
+                              const rect = canvasRef.current.getBoundingClientRect();
+                              const mx = (ev.clientX - rect.left - canvasOffsetRef.current.x) / canvasZoomRef.current;
+                              const my = (ev.clientY - rect.top - canvasOffsetRef.current.y) / canvasZoomRef.current;
+                              const dragData = { wireId: w.id, segIdx: i, isHoriz, startMouseCanvas: { x: mx, y: my }, startPts: arr.map(pt => ({ ...pt })), preWires: wires, hasMoved: false };
+                              segDragRef.current = dragData;
+                              setSegDrag(dragData);
+                            }}
+                            onClick={ev => ev.stopPropagation()}
+                            onDoubleClick={ev => {
+                              ev.stopPropagation(); ev.preventDefault();
+                              const newCorners = arr.slice(1, -1)
+                                .filter((_, ci) => ci !== i - 1 && ci !== i)
+                                .map(pt => ({ x: pt.x, y: pt.y, _corner: true }));
+                              saveHistory();
+                              setWires(prev => prev.map(ww => ww.id === w.id ? { ...ww, waypoints: newCorners } : ww));
+                            }}
+                          />
+                        );
+                        return acc;
+                      }, [])}
+                    </g>
+                  )
+                })}
               </svg>
-            </button>
-            <button
-              onClick={() => setCanvasZoom(1)}
-              style={{ background: 'none', border: 'none', color: 'var(--text2)', cursor: 'pointer', fontSize: 11, padding: '2px 6px', borderRadius: 6, minWidth: 40, fontFamily: 'JetBrains Mono, monospace' }}
-              title="Reset Zoom"
-            >{Math.round(canvasZoom * 100)}%</button>
-            <button
-              className="zoom-btn"
-              onClick={() => setCanvasZoom(z => Math.min(2, parseFloat((z + 0.25).toFixed(2))))}
-              style={{ background: 'none', border: 'none', color: 'var(--text)', cursor: 'pointer', lineHeight: 1, padding: '4px 7px', borderRadius: 6, display: 'flex', alignItems: 'center' }}
-              title="Zoom In"
-            >
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round">
-                <circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/>
-                <line x1="11" y1="8" x2="11" y2="14"/><line x1="8" y1="11" x2="14" y2="11"/>
+
+              {/* TOP SVG layer for wires (Above Components) & Context Menu */}
+              <svg
+                ref={svgRef}
+                style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', pointerEvents: 'none', zIndex: 10 }}
+              >
+                {/* Placed wires (Top layer) */}
+                {wires.filter(w => w.isBelow !== true).map(w => {
+                  const fromParts = w.from.split(':')
+                  const toParts = w.to.split(':')
+                  const p1 = getPinPos(fromParts[0], fromParts[1])
+                  const p2 = getPinPos(toParts[0], toParts[1])
+                  if (!p1 || !p2) return null
+                  const e1 = getPinExitPoint(fromParts[0], fromParts[1]) || p1;
+                  const e2 = getPinExitPoint(toParts[0], toParts[1]) || p2;
+                  const isSelectedWire = selected === w.id;
+                  const wirePath = buildWirePath(p1, e1, e2, p2, w.waypoints);
+
+                  return (
+                    <g key={w.id} style={{ cursor: 'pointer' }} onClick={(e) => {
+                      e.stopPropagation();
+                      setSelected(w.id);
+                      const rect = canvasRef.current.getBoundingClientRect();
+                      setWireClickPos({ x: (e.clientX - rect.left - canvasOffsetRef.current.x) / canvasZoomRef.current, y: (e.clientY - rect.top - canvasOffsetRef.current.y) / canvasZoomRef.current });
+                    }} onDoubleClick={e => e.stopPropagation()}>
+                      <path d={wirePath} stroke="transparent" strokeWidth={16} fill="none" style={{ pointerEvents: 'stroke' }} />
+                      <path d={wirePath} stroke={isSelectedWire ? 'var(--orange)' : w.color} strokeWidth={isSelectedWire ? 2.3 : 1.3} fill="none" strokeDasharray={isSelectedWire ? "6 4" : "none"} strokeLinecap="round" opacity={0.9} />
+                      <circle cx={p1.x} cy={p1.y} r={isSelectedWire ? 3 : 2} fill={isSelectedWire ? 'var(--orange)' : w.color} />
+                      <circle cx={p2.x} cy={p2.y} r={isSelectedWire ? 3 : 2} fill={isSelectedWire ? 'var(--orange)' : w.color} />
+                      {wirepointsEnabled && getWirePoints(p1, e1, e2, p2, w.waypoints).reduce((acc, _, i, arr) => {
+                        // Skip pin-stub segments (first: p1→e1, last: e2→p2) — only show on routing segments
+                        if (i < 1 || i >= arr.length - 2) return acc;
+                        const a = arr[i], b = arr[i + 1];
+                        const segLen = Math.hypot(b.x - a.x, b.y - a.y);
+                        if (segLen < 20) return acc;
+                        const isHoriz = Math.abs(b.y - a.y) < 1;
+                        const midX = (a.x + b.x) / 2, midY = (a.y + b.y) / 2;
+                        acc.push(
+                          <circle key={`sh-${i}`} cx={midX} cy={midY} r={isSelectedWire ? 6 : 4}
+                            fill={isSelectedWire ? '#fff' : 'rgba(255,255,255,0.35)'}
+                            stroke={isSelectedWire ? 'var(--orange)' : w.color} strokeWidth={1.5}
+                            opacity={isSelectedWire ? 1 : 0.55}
+                            style={{ pointerEvents: 'all', cursor: isHoriz ? 'ns-resize' : 'ew-resize' }}
+                            title={isHoriz ? 'Drag up/down to route' : 'Drag left/right to route'}
+                            onMouseDown={ev => {
+                              ev.stopPropagation(); ev.preventDefault();
+                              if (!isSelectedWire) { setSelected(w.id); return; }
+                              const rect = canvasRef.current.getBoundingClientRect();
+                              const mx = (ev.clientX - rect.left - canvasOffsetRef.current.x) / canvasZoomRef.current;
+                              const my = (ev.clientY - rect.top - canvasOffsetRef.current.y) / canvasZoomRef.current;
+                              const dragData = { wireId: w.id, segIdx: i, isHoriz, startMouseCanvas: { x: mx, y: my }, startPts: arr.map(pt => ({ ...pt })), preWires: wires, hasMoved: false };
+                              segDragRef.current = dragData;
+                              setSegDrag(dragData);
+                            }}
+                            onClick={ev => ev.stopPropagation()}
+                            onDoubleClick={ev => {
+                              ev.stopPropagation(); ev.preventDefault();
+                              const newCorners = arr.slice(1, -1)
+                                .filter((_, ci) => ci !== i - 1 && ci !== i)
+                                .map(pt => ({ x: pt.x, y: pt.y, _corner: true }));
+                              saveHistory();
+                              setWires(prev => prev.map(ww => ww.id === w.id ? { ...ww, waypoints: newCorners } : ww));
+                            }}
+                          />
+                        );
+                        return acc;
+                      }, [])}
+                    </g>
+                  )
+                })}
+
+                {/* Preview wire while drawing */}
+                {wireStart && (
+                  <path
+                    d={multiRoutePath({ x: wireStart.x, y: wireStart.y }, mousePos, wireStart.waypoints)}
+                    stroke="var(--orange)"
+                    strokeWidth={2}
+                    strokeDasharray="6 4"
+                    fill="none"
+                    strokeLinecap="round"
+                    opacity={0.8}
+                  />
+                )}
               </svg>
-            </button>
-            <div style={{ width: 1, height: 16, background: 'var(--border)', margin: '0 2px' }} />
-            <div style={{ position: 'relative' }}>
-              <button
-                onClick={() => setShowCanvasMenu(m => !m)}
-                style={{ background: 'none', border: 'none', color: 'var(--text)', cursor: 'pointer', fontSize: 16, padding: '2px 7px', borderRadius: 6 }}
-                title="Canvas Menu"
-              >⋮</button>
-              {showCanvasMenu && (
-                <div
-                  style={{ position: 'absolute', bottom: '100%', right: 0, marginBottom: 6, background: 'var(--bg2)', border: '1px solid var(--border)', borderRadius: 10, boxShadow: '0 8px 24px rgba(0,0,0,0.4)', minWidth: 190, zIndex: 200, padding: '4px' }}
-                  onMouseLeave={() => setShowCanvasMenu(false)}
-                >
-                  <button className="canvas-menu-item" onClick={() => { setCanvasZoom(1); setCanvasOffset({ x: 0, y: 0 }); setShowCanvasMenu(false); }}>Fit to Canvas</button>
-                  <button className={`canvas-menu-item${history.past.length === 0 || isRunning ? ' canvas-menu-item--disabled' : ''}`} onClick={() => { undo(); setShowCanvasMenu(false); }} disabled={history.past.length === 0 || isRunning}>Undo</button>
-                  <button className={`canvas-menu-item${history.future.length === 0 || isRunning ? ' canvas-menu-item--disabled' : ''}`} onClick={() => { redo(); setShowCanvasMenu(false); }} disabled={history.future.length === 0 || isRunning}>Redo</button>
-                  <div style={{ borderTop: '1px solid var(--border)', margin: '4px 0' }} />
-                  <button className="canvas-menu-item" onClick={() => { setShowGrid(g => !g); setShowCanvasMenu(false); }}>{showGrid ? 'Hide Grid' : 'Show Grid'}</button>
-                  <button className="canvas-menu-item" onClick={() => { setIsCanvasLocked(l => !l); setShowCanvasMenu(false); }}>{isCanvasLocked ? 'Unlock Canvas' : 'Lock Canvas'}</button>
-                  <button className="canvas-menu-item" onClick={() => { toggleFullscreen(); setShowCanvasMenu(false); }}>{isFullscreen ? 'Exit Fullscreen' : 'Fullscreen'}</button>
-                  <button className="canvas-menu-item" onClick={() => {
-                    const enabling = !wirepointsEnabled;
-                    setWirepointsEnabled(enabling);
-                    setShowCanvasMenu(false);
-                  }}>{wirepointsEnabled ? 'Disable Wire Waypoints' : 'Enable Wire Waypoints'}</button>
-                  <button className="canvas-menu-item" onClick={() => { setShowComponentDesc(d => !d); setShowCanvasMenu(false); }}>{showComponentDesc ? 'Hide Component Info' : 'Show Component Info'}</button>
-                  <div style={{ borderTop: '1px solid var(--border)', margin: '4px 0' }} />
-                  <button className="canvas-menu-item canvas-menu-item--danger" onClick={() => { if (!isRunning) { saveHistory(); setComponents([]); setWires([]); setSelected(null); } setShowCanvasMenu(false); }}>Clear Canvas</button>
+
+              {/* Component Context Menu — rendered at canvas level to avoid overflow:hidden clipping */}
+              {(() => {
+                const comp = components.find(c => c.id === selected);
+                if (!comp) return null;
+                const reg = COMPONENT_REGISTRY[comp.type];
+                if (!reg?.ContextMenu) return null;
+                const showDuringRun = !!reg.contextMenuDuringRun || !!reg.contextMenuOnlyDuringRun;
+                if (isRunning && !showDuringRun) return null;
+                if (!isRunning && reg.contextMenuOnlyDuringRun) return null;
+                return (
+                  <div key={`cmenu-${comp.id}`} data-contextmenu="true" style={{
+                    position: 'absolute',
+                    left: comp.x + comp.w / 2,
+                    top: comp.y - 14,
+                    transform: 'translateX(-50%) translateY(-100%)',
+                    background: 'var(--bg2)', border: '1px solid var(--border)',
+                    display: 'flex', alignItems: 'center', gap: 8,
+                    padding: '6px 10px', borderRadius: '10px',
+                    boxShadow: '0 8px 24px rgba(0,0,0,0.6)', cursor: 'default',
+                    pointerEvents: 'all', whiteSpace: 'nowrap', zIndex: 200
+                  }}
+                    onMouseDown={e => e.stopPropagation()}
+                    onClick={e => e.stopPropagation()}
+                    onDoubleClick={e => e.stopPropagation()}
+                  >
+                    {React.createElement(reg.ContextMenu, {
+                      attrs: getComponentStateAttrs(comp),
+                      onUpdate: (key, value) => updateComponentAttr(comp.id, key, value)
+                    })}
+                    <div style={{ position: 'absolute', bottom: -6, left: '50%', transform: 'translateX(-50%)', width: 0, height: 0, borderLeft: '6px solid transparent', borderRight: '6px solid transparent', borderTop: '6px solid var(--border)' }} />
+                    <div style={{ position: 'absolute', bottom: -5, left: '50%', transform: 'translateX(-50%)', width: 0, height: 0, borderLeft: '5px solid transparent', borderRight: '5px solid transparent', borderTop: '5px solid var(--bg2)' }} />
+                  </div>
+                );
+              })()}
+
+              {/* HTML Overlay for Wire Context Menus (Bypasses SVG foreignObject event bugs) */}
+              {(() => {
+                const w = wires.find(w => w.id === selected);
+                if (!w || isRunning) return null;
+
+                const fromParts = w.from.split(':')
+                const toParts = w.to.split(':')
+                const p1 = getPinPos(fromParts[0], fromParts[1])
+                const p2 = getPinPos(toParts[0], toParts[1])
+                if (!p1 || !p2) return null
+
+                // Use click position, fall back to wire midpoint
+                const pts = [p1, ...(w.waypoints || []), p2];
+                const midPt = pts[Math.floor(pts.length / 2)];
+                const menuPos = wireClickPos || midPt;
+
+                // Build connection label — "LED [anode]" style, no instance number
+                const fromComp = components.find(c => c.id === fromParts[0]);
+                const toComp = components.find(c => c.id === toParts[0]);
+                const fromLabel = `${fromComp?.label || fromParts[0]} [${w.fromLabel || fromParts[1]}]`;
+                const toLabel = `${toComp?.label || toParts[0]} [${w.toLabel || toParts[1]}]`;
+
+                return (
+                  <div key={`menu-${w.id}`} style={{
+                    position: 'absolute',
+                    left: menuPos.x,
+                    top: menuPos.y - 8,
+                    transform: 'translateX(-50%) translateY(-100%)',
+                    zIndex: 50,
+                    background: 'var(--bg2)', border: '1px solid var(--border)',
+                    display: 'flex', flexDirection: 'column', gap: 6,
+                    padding: '8px 10px', borderRadius: '10px', boxShadow: '0 8px 24px rgba(0,0,0,0.6)', cursor: 'default',
+                    minWidth: 180,
+                  }}
+                    onPointerDown={e => e.stopPropagation()}
+                    onClick={e => e.stopPropagation()}>
+                    {/* Row 1: connection info — two lines, centered */}
+                    <div style={{ fontFamily: 'JetBrains Mono, monospace', lineHeight: 1.5, textAlign: 'center' }}
+                      title={`${fromLabel} → ${toLabel}`}>
+                      <div style={{ fontSize: 9, color: 'var(--text2)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: 200 }}>{fromLabel}</div>
+                      <div style={{ fontSize: 9, color: 'var(--text2)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: 200 }}>{toLabel}</div>
+                    </div>
+                    {/* Row 2: controls — centered */}
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8 }}>
+                      <input type="color" value={w.color} onChange={e => updateWireColor(w.id, e.target.value)} style={{ width: 22, height: 22, padding: 0, border: 'none', cursor: 'pointer', background: 'transparent', borderRadius: 4 }} title="Change Color" />
+                      <div style={{ width: 1, height: 20, background: 'var(--border)' }} />
+                      <button
+                        style={{ background: 'var(--card)', border: '1px solid var(--border)', color: 'var(--text)', cursor: 'pointer', fontSize: 16, padding: '2px 6px', borderRadius: 6, display: 'flex', alignItems: 'center' }}
+                        onClick={(e) => { e.stopPropagation(); toggleWireLayer(w.id); }}
+                        onPointerDown={(e) => { e.stopPropagation(); }}
+                        title={w.isBelow ? "Bring to Front" : "Send to Back"}
+                      >
+                        {w.isBelow ? '↑' : '↓'}
+                      </button>
+                      <button
+                        style={{ background: 'var(--card)', border: '1px solid var(--border)', color: 'var(--text)', cursor: 'pointer', fontSize: 13, padding: '4px 7px', borderRadius: 6, display: 'flex', alignItems: 'center' }}
+                        title="Reset route to auto"
+                        onPointerDown={e => e.stopPropagation()}
+                        onClick={e => {
+                          e.stopPropagation();
+                          saveHistory();
+                          setWires(prev => prev.map(ww => ww.id === w.id ? { ...ww, waypoints: [] } : ww));
+                        }}
+                      >↺</button>
+                      <button style={{ background: 'var(--red)', border: 'none', color: '#fff', cursor: 'pointer', fontSize: 13, padding: '4px 8px', borderRadius: 6, fontWeight: 700, display: 'flex', alignItems: 'center', gap: 4 }} onPointerDown={(e) => { e.stopPropagation(); deleteWire(w.id); }} onClick={(e) => { e.stopPropagation(); deleteWire(w.id); }} title="Delete Wire">✕</button>
+                    </div>
+                    <div style={{ position: 'absolute', bottom: -6, left: '50%', transform: 'translateX(-50%)', width: 0, height: 0, borderLeft: '6px solid transparent', borderRight: '6px solid transparent', borderTop: '6px solid var(--border)' }} />
+                    <div style={{ position: 'absolute', bottom: -5, left: '50%', transform: 'translateX(-50%)', width: 0, height: 0, borderLeft: '5px solid transparent', borderRight: '5px solid transparent', borderTop: '5px solid var(--bg2)' }} />
+                  </div>
+                )
+              })()}
+
+              {/* Empty state */}
+              {components.length === 0 && (
+                <div style={S.emptyState}>
+                  <div style={{ fontSize: 52, marginBottom: 16 }}>🔌</div>
+                  <p style={{ fontSize: 16, marginBottom: 8 }}>Drag components from the left panel</p>
+                  <p style={{ fontSize: 12, color: 'var(--text3)', fontFamily: 'JetBrains Mono, monospace' }}>
+                    Arduino Uno · LED · Resistor · Button · Servo · LCD
+                  </p>
                 </div>
               )}
-            </div>
-          </div>
 
-          {/* ── Quick-Add Popup (double-click on canvas) ── */}
-          {quickAdd && (() => {
-            const q = quickAddSearch.trim().toLowerCase();
-            const results = [];
-            if (q) {
-              outer: for (const group of LOCAL_CATALOG) {
-                for (const item of group.items) {
-                  if (item.label.toLowerCase().includes(q) || item.type.toLowerCase().includes(q)) {
-                    results.push(item);
-                    if (results.length >= 4) break outer;
+              {/* Components */}
+              {components.map(comp => {
+                const pins = PIN_DEFS[comp.type] || []
+                const hasError = errorCompIds.has(comp.id)
+                const isSelected = selected === comp.id
+                return (
+                  <div
+                    key={comp.id}
+                    style={{
+                      position: 'absolute',
+                      left: comp.x, top: comp.y,
+                      width: comp.w, height: comp.h,
+                      zIndex: isSelected ? 5 : 2,
+                      userSelect: 'none',
+                      pointerEvents: 'none', // Clicks pass through the manifest wrapper
+                      transform: comp.rotation ? `rotate(${comp.rotation}deg)` : undefined,
+                      transformOrigin: 'center center',
+                    }}
+                  >
+                    {/* Hit Box — captures selection and drag only within BOUNDS */}
+                    {(() => {
+                      const getBounds = () => {
+                        const reg = COMPONENT_REGISTRY[comp.type];
+                        if (!reg) return { x: 0, y: 0, w: comp.w, h: comp.h };
+                        if (typeof reg.BOUNDS === 'function') return reg.BOUNDS(getComponentStateAttrs(comp));
+                        return reg.BOUNDS || { x: 0, y: 0, w: comp.w, h: comp.h };
+                      };
+                      const b = getBounds();
+                      return (
+                        <div
+                          style={{
+                            position: 'absolute',
+                            left: b.x, top: b.y,
+                            width: b.w, height: b.h,
+                            cursor: wireStart ? 'crosshair' : 'move',
+                            pointerEvents: 'auto',
+                            zIndex: 0, // Below pins and interactive UI elements
+                          }}
+                          onMouseDown={e => onCompMouseDown(e, comp.id)}
+                          onClick={e => onCompClick(e, comp.id)}
+                          onDoubleClick={e => e.stopPropagation()}
+                        />
+                      );
+                    })()}
+
+                    {/* Selection ring — uses BOUNDS from ui.tsx for precise sizing */}
+                    {isSelected && (() => {
+                      const getBounds = () => {
+                        const reg = COMPONENT_REGISTRY[comp.type];
+                        if (!reg) return { x: 0, y: 0, w: comp.w, h: comp.h };
+                        if (typeof reg.BOUNDS === 'function') return reg.BOUNDS(getComponentStateAttrs(comp));
+                        return reg.BOUNDS || { x: 0, y: 0, w: comp.w, h: comp.h };
+                      };
+                      const b = getBounds();
+                      return (
+                        <div style={{
+                          position: 'absolute',
+                          left: b.x - 6, top: b.y - 6,
+                          width: b.w + 12, height: b.h + 12,
+                          borderRadius: 8,
+                          border: '2px solid var(--accent)',
+                          boxShadow: '0 0 16px var(--glow)',
+                          pointerEvents: 'none', zIndex: 10,
+                        }} />
+                      );
+                    })()}
+                    {/* Error ring — uses BOUNDS from ui.tsx for precise sizing */}
+                    {hasError && (() => {
+                      const getBounds = () => {
+                        const reg = COMPONENT_REGISTRY[comp.type];
+                        if (!reg) return { x: 0, y: 0, w: comp.w, h: comp.h };
+                        if (typeof reg.BOUNDS === 'function') return reg.BOUNDS(getComponentStateAttrs(comp));
+                        return reg.BOUNDS || { x: 0, y: 0, w: comp.w, h: comp.h };
+                      };
+                      const b = getBounds();
+                      return (
+                        <div style={{
+                          position: 'absolute',
+                          left: b.x - 6, top: b.y - 6,
+                          width: b.w + 12, height: b.h + 12,
+                          borderRadius: 8,
+                          border: '2px solid var(--red)',
+                          boxShadow: '0 0 16px rgba(255,68,68,.4)',
+                          pointerEvents: 'none', zIndex: 10,
+                        }} />
+                      );
+                    })()}
+
+                    {/* Component Render — wrapped to allow pass-through to Hit Box */}
+                    <div style={{ pointerEvents: 'none', position: 'absolute', inset: 0, zIndex: 1 }}>
+                      {COMPONENT_REGISTRY[comp.type] ? (
+                        // Local UI component rendering SVG
+                        React.createElement(COMPONENT_REGISTRY[comp.type].UI, {
+                          state: oopStates[comp.id] || {},
+                          attrs: getComponentStateAttrs(comp),
+                          isRunning: isRunning
+                        })
+                      ) : (
+                        // Fallback for unsupported components (if any left)
+                        <div
+                          style={{ width: '100%', height: '100%', pointerEvents: 'none', background: '#444', border: '1px solid #777' }}
+                          ref={el => {
+                            if (comp.type === 'wokwi-neopixel-matrix' && el) {
+                              neopixelRefs.current[comp.id] = el;
+                            }
+                          }}
+                          dangerouslySetInnerHTML={{
+                            __html: `<${comp.type} ${Object.entries(getComponentStateAttrs(comp)).map(([k, v]) => `${k}="${v}"`).join(' ')}></${comp.type}>`,
+                          }}
+                        />
+                      )}
+                    </div>
+
+                    {/* Pins */}
+                    {pins.map(pin => {
+                      const pinStrRef = `${comp.id}:${pin.id}`;
+                      const isHovered = hoveredPin === pinStrRef;
+                      const isWireStartPin = wireStart?.compId === comp.id && wireStart?.pinId === pin.id;
+
+                      // Check if a wire is connected to this pin
+                      const connectedWire = wires.find(w => w.from === pinStrRef || w.to === pinStrRef);
+                      const pinColor = connectedWire ? connectedWire.color : (isWireStartPin || isHovered ? '#f1c40f' : 'rgba(255,255,255,0.2)');
+                      const pinBorder = connectedWire ? connectedWire.color : (isHovered || isWireStartPin ? '#fff' : 'rgba(255,255,255,0.8)');
+
+                      return (
+                        <div
+                          key={pin.id}
+                          title={`${pin.description || pin.id} — click to wire`}
+                          style={{
+                            position: 'absolute',
+                            left: pin.x, top: pin.y,
+                            width: 5, height: 5,
+                            background: pinColor,
+                            border: `1px solid ${pinBorder}`,
+                            borderRadius: '0%', /* matching task3.html */
+                            cursor: 'crosshair',
+                            zIndex: isHovered ? 30 : 20, /* matching task3.html hover and port z-index */
+                            transform: `translate(-50%, -50%)${isHovered ? ' scale(1.5)' : ''}`, /* matching task3.html scale */
+                            transition: '0.2s', /* matching task3.html transition */
+                            pointerEvents: 'all', /* Fix hit detection */
+                          }}
+                          onMouseEnter={() => setHoveredPin(pinStrRef)}
+                          onMouseLeave={() => setHoveredPin(null)}
+                          onClick={e => onPinClick(e, comp.id, pin.id, pin.description || pin.id)}
+                        >
+                          {/* Pin label tooltip */}
+                          {isHovered && (
+                            <div style={{
+                              position: 'absolute', bottom: 18, left: '50%',
+                              transform: 'translateX(-50%)',
+                              background: '#111', color: '#fff',
+                              padding: '4px 8px', borderRadius: 4,
+                              fontSize: 10, whiteSpace: 'nowrap', zIndex: 9999,
+                              pointerEvents: 'none', border: '1px solid #444',
+                              boxShadow: '0 2px 5px rgba(0,0,0,0.5)',
+                            }}>
+                              {pin.description || pin.id}
+                            </div>
+                          )}
+                        </div>
+                      )
+                    })}
+
+                    {/* Component label */}
+                    <div style={{
+                      position: 'absolute',
+                      top: (() => {
+                        const reg = COMPONENT_REGISTRY[comp.type];
+                        const b = typeof reg?.BOUNDS === 'function'
+                          ? reg.BOUNDS(getComponentStateAttrs(comp))
+                          : (reg?.BOUNDS || { x: 0, y: 0, w: comp.w, h: comp.h });
+                        return b.y + b.h + 4;
+                      })(),
+                      left: (() => {
+                        const reg = COMPONENT_REGISTRY[comp.type];
+                        const b = typeof reg?.BOUNDS === 'function'
+                          ? reg.BOUNDS(getComponentStateAttrs(comp))
+                          : (reg?.BOUNDS || { x: 0, y: 0, w: comp.w, h: comp.h });
+                        return b.x + b.w / 2;
+                      })(),
+                      transform: 'translateX(-50%)',
+                      fontSize: 10, color: hasError ? 'var(--red)' : 'var(--text3)',
+                      whiteSpace: 'nowrap', fontFamily: 'JetBrains Mono, monospace',
+                      pointerEvents: 'none',
+                    }}>
+                      {comp.label}
+                    </div>
+
+                  </div>
+                )
+              })}
+            </div>{/* end zoom wrapper */}
+
+            {/* Component Description Panel — shows info of canvas-selected component */}
+            {showComponentDesc && selectedComponentInfo && (
+              <div
+                onClick={e => e.stopPropagation()}
+                onMouseDown={e => e.stopPropagation()}
+                style={{ position: 'absolute', top: 12, right: 12, zIndex: 90, width: 220, background: 'var(--bg2)', border: '1px solid var(--border)', borderRadius: 12, boxShadow: '0 8px 24px rgba(0,0,0,0.35)', overflow: 'hidden' }}
+              >
+                {/* Header */}
+                <div style={{ padding: '10px 12px 8px', borderBottom: '1px solid var(--border)' }}>
+                  <div style={{ fontSize: 13, fontWeight: 700, color: 'var(--text)', marginBottom: 3 }}>{selectedComponentInfo.label}</div>
+                  <div style={{ display: 'inline-block', fontSize: 10, color: 'var(--text3)', background: `${GROUP_COLORS[selectedComponentInfo.group] || 'var(--accent)'}22`, border: `1px solid ${GROUP_COLORS[selectedComponentInfo.group] || 'var(--accent)'}55`, borderRadius: 4, padding: '1px 6px', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
+                    {selectedComponentInfo.group}
+                  </div>
+                </div>
+
+                {/* Description */}
+                <div style={{ padding: '10px 12px 8px', fontSize: 12, color: 'var(--text2)', lineHeight: 1.6 }}>
+                  {COMPONENT_REGISTRY[selectedComponentInfo.type]?.manifest?.description || COMPONENT_DESCRIPTIONS[selectedComponentInfo.type] || `${selectedComponentInfo.type} component`}
+                </div>
+
+                {/* Doc link */}
+                <div style={{ padding: '0 12px 10px' }}>
+                  <button
+                    onClick={() => {
+                      const doc = COMPONENT_REGISTRY[selectedComponentInfo.type]?.doc;
+                      if (doc) {
+                        const b = new Blob([doc], { type: 'text/html' });
+                        window.open(URL.createObjectURL(b), '_blank');
+                      } else {
+                        window.open(`https://wokwi.com/docs/parts/${selectedComponentInfo.type}`, '_blank');
+                      }
+                    }}
+                    style={{ display: 'flex', alignItems: 'center', gap: 6, padding: '5px 10px', borderRadius: 7, border: '1px solid var(--border)', background: 'var(--card)', color: 'var(--text2)', cursor: 'pointer', fontSize: 11 }}>
+                    📖 Component Documentation
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {/* Canvas Zoom Toolbar — anchored inside canvas so it moves with code panel resize */}
+            <div
+              style={{ position: 'absolute', bottom: 12, right: 12, zIndex: 100, display: 'flex', alignItems: 'center', gap: 4, background: 'var(--bg2)', border: '1px solid var(--border)', borderRadius: 10, padding: '4px 6px', boxShadow: '0 4px 16px rgba(0,0,0,0.4)' }}
+              onClick={e => e.stopPropagation()}
+              onMouseDown={e => e.stopPropagation()}
+            >
+              <button
+                className="zoom-btn"
+                onClick={() => setCanvasZoom(z => Math.max(0.25, parseFloat((z - 0.25).toFixed(2))))}
+                style={{ background: 'none', border: 'none', color: 'var(--text)', cursor: 'pointer', lineHeight: 1, padding: '4px 7px', borderRadius: 6, display: 'flex', alignItems: 'center' }}
+                title="Zoom Out"
+              >
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round">
+                  <circle cx="11" cy="11" r="8" /><line x1="21" y1="21" x2="16.65" y2="16.65" />
+                  <line x1="8" y1="11" x2="14" y2="11" />
+                </svg>
+              </button>
+              <button
+                onClick={() => setCanvasZoom(1)}
+                style={{ background: 'none', border: 'none', color: 'var(--text2)', cursor: 'pointer', fontSize: 11, padding: '2px 6px', borderRadius: 6, minWidth: 40, fontFamily: 'JetBrains Mono, monospace' }}
+                title="Reset Zoom"
+              >{Math.round(canvasZoom * 100)}%</button>
+              <button
+                className="zoom-btn"
+                onClick={() => setCanvasZoom(z => Math.min(2, parseFloat((z + 0.25).toFixed(2))))}
+                style={{ background: 'none', border: 'none', color: 'var(--text)', cursor: 'pointer', lineHeight: 1, padding: '4px 7px', borderRadius: 6, display: 'flex', alignItems: 'center' }}
+                title="Zoom In"
+              >
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round">
+                  <circle cx="11" cy="11" r="8" /><line x1="21" y1="21" x2="16.65" y2="16.65" />
+                  <line x1="11" y1="8" x2="11" y2="14" /><line x1="8" y1="11" x2="14" y2="11" />
+                </svg>
+              </button>
+              <div style={{ width: 1, height: 16, background: 'var(--border)', margin: '0 2px' }} />
+              <div style={{ position: 'relative' }}>
+                <button
+                  onClick={() => setShowCanvasMenu(m => !m)}
+                  style={{ background: 'none', border: 'none', color: 'var(--text)', cursor: 'pointer', fontSize: 16, padding: '2px 7px', borderRadius: 6 }}
+                  title="Canvas Menu"
+                >⋮</button>
+                {showCanvasMenu && (
+                  <div
+                    style={{ position: 'absolute', bottom: '100%', right: 0, marginBottom: 6, background: 'var(--bg2)', border: '1px solid var(--border)', borderRadius: 10, boxShadow: '0 8px 24px rgba(0,0,0,0.4)', minWidth: 190, zIndex: 200, padding: '4px' }}
+                    onMouseLeave={() => setShowCanvasMenu(false)}
+                  >
+                    <button className="canvas-menu-item" onClick={() => { setCanvasZoom(1); setCanvasOffset({ x: 0, y: 0 }); setShowCanvasMenu(false); }}>Fit to Canvas</button>
+                    <button className={`canvas-menu-item${history.past.length === 0 || isRunning ? ' canvas-menu-item--disabled' : ''}`} onClick={() => { undo(); setShowCanvasMenu(false); }} disabled={history.past.length === 0 || isRunning}>Undo</button>
+                    <button className={`canvas-menu-item${history.future.length === 0 || isRunning ? ' canvas-menu-item--disabled' : ''}`} onClick={() => { redo(); setShowCanvasMenu(false); }} disabled={history.future.length === 0 || isRunning}>Redo</button>
+                    <div style={{ borderTop: '1px solid var(--border)', margin: '4px 0' }} />
+                    <button className="canvas-menu-item" onClick={() => { setShowGrid(g => !g); setShowCanvasMenu(false); }}>{showGrid ? 'Hide Grid' : 'Show Grid'}</button>
+                    <button className="canvas-menu-item" onClick={() => { setIsCanvasLocked(l => !l); setShowCanvasMenu(false); }}>{isCanvasLocked ? 'Unlock Canvas' : 'Lock Canvas'}</button>
+                    <button className="canvas-menu-item" onClick={() => { toggleFullscreen(); setShowCanvasMenu(false); }}>{isFullscreen ? 'Exit Fullscreen' : 'Fullscreen'}</button>
+                    <button className="canvas-menu-item" onClick={() => {
+                      const enabling = !wirepointsEnabled;
+                      setWirepointsEnabled(enabling);
+                      setShowCanvasMenu(false);
+                    }}>{wirepointsEnabled ? 'Disable Wire Waypoints' : 'Enable Wire Waypoints'}</button>
+                    <button className="canvas-menu-item" onClick={() => { setShowComponentDesc(d => !d); setShowCanvasMenu(false); }}>{showComponentDesc ? 'Hide Component Info' : 'Show Component Info'}</button>
+                    <div style={{ borderTop: '1px solid var(--border)', margin: '4px 0' }} />
+                    <button className="canvas-menu-item canvas-menu-item--danger" onClick={() => { if (!isRunning) { saveHistory(); setComponents([]); setWires([]); setSelected(null); } setShowCanvasMenu(false); }}>Clear Canvas</button>
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {/* ── Quick-Add Popup (double-click on canvas) ── */}
+            {quickAdd && (() => {
+              const q = quickAddSearch.trim().toLowerCase();
+              const results = [];
+              if (q) {
+                outer: for (const group of LOCAL_CATALOG) {
+                  for (const item of group.items) {
+                    if (item.label.toLowerCase().includes(q) || item.type.toLowerCase().includes(q)) {
+                      results.push(item);
+                      if (results.length >= 4) break outer;
+                    }
                   }
                 }
               }
-            }
-            const selIdx = Math.max(0, Math.min(quickAddIdx, results.length - 1));
-            const VW = window.innerWidth, VH = window.innerHeight;
-            const menuW = 240, approxH = 44 + results.length * 38 + (results.length === 0 ? 38 : 0);
-            const left = quickAdd.screenX + menuW > VW ? quickAdd.screenX - menuW - 4 : quickAdd.screenX + 4;
-            const top = quickAdd.screenY + approxH > VH ? quickAdd.screenY - approxH - 4 : quickAdd.screenY + 4;
-            return (
-              <div
-                data-quickadd="true"
-                onMouseDown={e => e.stopPropagation()}
-                style={{
-                  position: 'fixed', left, top, zIndex: 9999,
-                  width: menuW,
-                  background: 'var(--bg2)',
-                  border: '1px solid var(--border)',
-                  borderRadius: 10,
-                  boxShadow: '0 8px 32px rgba(0,0,0,0.55)',
-                  overflow: 'hidden',
-                  fontFamily: "'Space Grotesk', sans-serif",
-                }}
-              >
-                {/* Search input */}
-                <div style={{ padding: '8px 10px', borderBottom: results.length > 0 ? '1px solid var(--border)' : 'none' }}>
-                  <input
-                    ref={quickAddInputRef}
-                    data-quickadd="true"
-                    value={quickAddSearch}
-                    onChange={e => { setQuickAddSearch(e.target.value); setQuickAddIdx(0); }}
-                    onKeyDown={e => {
-                      if (e.key === 'Escape') { e.preventDefault(); setQuickAdd(null); }
-                      else if (e.key === 'ArrowDown') { e.preventDefault(); setQuickAddIdx(i => Math.min(i + 1, results.length - 1)); }
-                      else if (e.key === 'ArrowUp') { e.preventDefault(); setQuickAddIdx(i => Math.max(i - 1, 0)); }
-                      else if (e.key === 'Enter' && results.length > 0) {
-                        e.preventDefault();
-                        addComponentAt(results[selIdx], quickAdd.canvasX, quickAdd.canvasY);
-                        setQuickAdd(null);
-                      }
-                    }}
-                    placeholder="Search component..."
-                    style={{
-                      width: '100%', boxSizing: 'border-box',
-                      background: 'var(--bg3)', border: '1px solid var(--border2)',
-                      color: 'var(--text)', padding: '7px 10px',
-                      borderRadius: 7, fontFamily: 'inherit', fontSize: 13, outline: 'none',
-                    }}
-                  />
-                </div>
-                {/* Result list */}
-                {results.map((item, i) => (
-                  <div
-                    key={`${item.type}-${i}`}
-                    data-quickadd="true"
-                    onMouseEnter={() => setQuickAddIdx(i)}
-                    onMouseDown={e => { e.preventDefault(); addComponentAt(item, quickAdd.canvasX, quickAdd.canvasY); setQuickAdd(null); }}
-                    style={{
-                      padding: '8px 12px',
-                      fontSize: 13,
-                      cursor: 'pointer',
-                      display: 'flex', alignItems: 'center', gap: 8,
-                      background: i === selIdx ? 'var(--accent)' : 'transparent',
-                      color: i === selIdx ? '#fff' : 'var(--text)',
-                      userSelect: 'none',
-                    }}
-                  >
-                    <span style={{ fontWeight: 600, flex: 1 }}>{item.label}</span>
-                    {i === selIdx && <span style={{ fontSize: 10, opacity: 0.75 }}>↵</span>}
+              const selIdx = Math.max(0, Math.min(quickAddIdx, results.length - 1));
+              const VW = window.innerWidth, VH = window.innerHeight;
+              const menuW = 240, approxH = 44 + results.length * 38 + (results.length === 0 ? 38 : 0);
+              const left = quickAdd.screenX + menuW > VW ? quickAdd.screenX - menuW - 4 : quickAdd.screenX + 4;
+              const top = quickAdd.screenY + approxH > VH ? quickAdd.screenY - approxH - 4 : quickAdd.screenY + 4;
+              return (
+                <div
+                  data-quickadd="true"
+                  onMouseDown={e => e.stopPropagation()}
+                  style={{
+                    position: 'fixed', left, top, zIndex: 9999,
+                    width: menuW,
+                    background: 'var(--bg2)',
+                    border: '1px solid var(--border)',
+                    borderRadius: 10,
+                    boxShadow: '0 8px 32px rgba(0,0,0,0.55)',
+                    overflow: 'hidden',
+                    fontFamily: "'Space Grotesk', sans-serif",
+                  }}
+                >
+                  {/* Search input */}
+                  <div style={{ padding: '8px 10px', borderBottom: results.length > 0 ? '1px solid var(--border)' : 'none' }}>
+                    <input
+                      ref={quickAddInputRef}
+                      data-quickadd="true"
+                      value={quickAddSearch}
+                      onChange={e => { setQuickAddSearch(e.target.value); setQuickAddIdx(0); }}
+                      onKeyDown={e => {
+                        if (e.key === 'Escape') { e.preventDefault(); setQuickAdd(null); }
+                        else if (e.key === 'ArrowDown') { e.preventDefault(); setQuickAddIdx(i => Math.min(i + 1, results.length - 1)); }
+                        else if (e.key === 'ArrowUp') { e.preventDefault(); setQuickAddIdx(i => Math.max(i - 1, 0)); }
+                        else if (e.key === 'Enter' && results.length > 0) {
+                          e.preventDefault();
+                          addComponentAt(results[selIdx], quickAdd.canvasX, quickAdd.canvasY);
+                          setQuickAdd(null);
+                        }
+                      }}
+                      placeholder="Search component..."
+                      style={{
+                        width: '100%', boxSizing: 'border-box',
+                        background: 'var(--bg3)', border: '1px solid var(--border2)',
+                        color: 'var(--text)', padding: '7px 10px',
+                        borderRadius: 7, fontFamily: 'inherit', fontSize: 13, outline: 'none',
+                      }}
+                    />
                   </div>
-                ))}
-                {/* Empty state */}
-                {q && results.length === 0 && (
-                  <div style={{ padding: '10px 12px', fontSize: 12, color: 'var(--text3)' }}>No components found</div>
+                  {/* Result list */}
+                  {results.map((item, i) => (
+                    <div
+                      key={`${item.type}-${i}`}
+                      data-quickadd="true"
+                      onMouseEnter={() => setQuickAddIdx(i)}
+                      onMouseDown={e => { e.preventDefault(); addComponentAt(item, quickAdd.canvasX, quickAdd.canvasY); setQuickAdd(null); }}
+                      style={{
+                        padding: '8px 12px',
+                        fontSize: 13,
+                        cursor: 'pointer',
+                        display: 'flex', alignItems: 'center', gap: 8,
+                        background: i === selIdx ? 'var(--accent)' : 'transparent',
+                        color: i === selIdx ? '#fff' : 'var(--text)',
+                        userSelect: 'none',
+                      }}
+                    >
+                      <span style={{ fontWeight: 600, flex: 1 }}>{item.label}</span>
+                      {i === selIdx && <span style={{ fontSize: 10, opacity: 0.75 }}>↵</span>}
+                    </div>
+                  ))}
+                  {/* Empty state */}
+                  {q && results.length === 0 && (
+                    <div style={{ padding: '10px 12px', fontSize: 12, color: 'var(--text3)' }}>No components found</div>
+                  )}
+                  {!q && (
+                    <div style={{ padding: '10px 12px', fontSize: 12, color: 'var(--text3)' }}>Type to search components...</div>
+                  )}
+                </div>
+              );
+            })()}
+          </main>
+
+        </> /* end activeView === 'canvas' */}
+
+        {/* ── CODE MODE ────────────────────────────────────────────────── */}
+        {activeView === 'code' && <>
+          {/* Code left icon nav */}
+          <div style={{ display: 'flex', flexShrink: 0, height: '100%' }}>
+            {/* Icon strip */}
+            <div style={{ width: 48, background: 'var(--bg2)', borderRight: '1px solid var(--border)', display: 'flex', flexDirection: 'column', alignItems: 'center', paddingTop: 8, gap: 2, flexShrink: 0 }}>
+              <button
+                title="Files"
+                onClick={() => setCodeLeftPanel(p => p === 'file' ? null : 'file')}
+                style={{ width: 36, height: 36, borderRadius: 8, border: 'none', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', background: codeLeftPanel === 'file' ? 'var(--accent)' : 'transparent', color: codeLeftPanel === 'file' ? '#fff' : 'var(--text3)', transition: 'all 0.15s' }}
+              >
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" /><polyline points="14 2 14 8 20 8" /></svg>
+              </button>
+              <button
+                title="Library Manager"
+                onClick={() => setCodeLeftPanel(p => p === 'library' ? null : 'library')}
+                style={{ width: 36, height: 36, borderRadius: 8, border: 'none', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', background: codeLeftPanel === 'library' ? 'var(--accent)' : 'transparent', color: codeLeftPanel === 'library' ? '#fff' : 'var(--text3)', transition: 'all 0.15s' }}
+              >
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20" /><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z" /></svg>
+              </button>
+            </div>
+
+            {/* Expandable side panel (File tree or Library) */}
+            {codeLeftPanel && (
+              <div style={{ width: 240, background: 'var(--bg2)', borderRight: '1px solid var(--border)', display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
+                {codeLeftPanel === 'file' && (
+                  <>
+                    <div style={{ padding: '10px 12px 6px', fontSize: 11, fontWeight: 700, color: 'var(--text3)', textTransform: 'uppercase', letterSpacing: '0.08em', borderBottom: '1px solid var(--border)', flexShrink: 0, display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                      Files
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 2 }}>
+                        <input ref={codeFileUploadRef} type="file" accept=".ino,.cpp,.h,.c" style={{ display: 'none' }} onChange={handleUploadCodeFile} />
+                        <button onClick={() => codeFileUploadRef.current?.click()} title="Upload file" style={{ background: 'none', border: 'none', color: 'var(--text3)', cursor: 'pointer', padding: '1px 3px', borderRadius: 4, display: 'flex', alignItems: 'center' }}>
+                          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" /><polyline points="17 8 12 3 7 8" /><line x1="12" y1="3" x2="12" y2="15" /></svg>
+                        </button>
+                        <button onClick={addCodeFile} title="New file" style={{ background: 'none', border: 'none', color: 'var(--accent)', cursor: 'pointer', fontSize: 18, lineHeight: 1, padding: '0 2px' }}>+</button>
+                      </div>
+                    </div>
+                    <div className="panel-scroll" style={{ flex: 1, overflowY: 'auto', padding: '4px 0' }}>
+                      {codeFiles.map(f => (
+                        <div
+                          key={f.id}
+                          onClick={() => switchCodeFile(f.id)}
+                          onContextMenu={e => { e.preventDefault(); e.stopPropagation(); setFileTabMenu({ fileId: f.id, x: e.clientX, y: e.clientY }); }}
+                          style={{ display: 'flex', alignItems: 'center', gap: 6, padding: '6px 12px', cursor: 'pointer', background: !activeDiagramView && f.id === activeCodeFileId ? 'var(--accent)1a' : 'transparent', borderLeft: !activeDiagramView && f.id === activeCodeFileId ? '2px solid var(--accent)' : '2px solid transparent', transition: 'background 0.1s' }}
+                          onMouseEnter={e => { if (f.id !== activeCodeFileId || activeDiagramView) e.currentTarget.style.background = 'var(--card)'; }}
+                          onMouseLeave={e => { if (f.id !== activeCodeFileId || activeDiagramView) e.currentTarget.style.background = 'transparent'; }}
+                        >
+                          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" /><polyline points="14 2 14 8 20 8" /></svg>
+                          {renamingCodeFile === f.id ? (
+                            <input
+                              autoFocus
+                              value={codeFileRenameInput}
+                              onChange={e => setCodeFileRenameInput(e.target.value)}
+                              onBlur={() => commitCodeFileRename(f.id, codeFileRenameInput)}
+                              onKeyDown={e => { if (e.key === 'Enter') commitCodeFileRename(f.id, codeFileRenameInput); if (e.key === 'Escape') setRenamingCodeFile(null); }}
+                              onClick={e => e.stopPropagation()}
+                              style={{ background: 'var(--card)', border: '1px solid var(--accent)', borderRadius: 4, padding: '1px 5px', fontSize: 13, color: 'var(--text)', outline: 'none', fontFamily: 'inherit', flex: 1, minWidth: 0 }}
+                            />
+                          ) : (
+                            <span style={{ flex: 1, fontSize: 13, color: !activeDiagramView && f.id === activeCodeFileId ? 'var(--accent)' : 'var(--text)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{f.name}</span>
+                          )}
+                        </div>
+                      ))}
+                      {/* diagram.json — virtual read-only circuit file */}
+                      <div
+                        onClick={() => setActiveDiagramView(true)}
+                        style={{ display: 'flex', alignItems: 'center', gap: 6, padding: '6px 12px', cursor: 'pointer', background: activeDiagramView ? 'rgba(168,85,247,0.1)' : 'transparent', borderLeft: activeDiagramView ? '2px solid var(--purple, #a855f7)' : '2px solid transparent', transition: 'background 0.1s' }}
+                        onMouseEnter={e => { if (!activeDiagramView) e.currentTarget.style.background = 'var(--card)'; }}
+                        onMouseLeave={e => { if (!activeDiagramView) e.currentTarget.style.background = 'transparent'; }}
+                        title="View circuit diagram (read-only)"
+                      >
+                        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke={activeDiagramView ? '#a855f7' : 'currentColor'} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" /><polyline points="14 2 14 8 20 8" /><line x1="16" y1="13" x2="8" y2="13" /><line x1="16" y1="17" x2="8" y2="17" /></svg>
+                        <span style={{ flex: 1, fontSize: 13, color: activeDiagramView ? '#a855f7' : 'var(--text3)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', fontStyle: 'italic' }}>diagram.json</span>
+                        <button
+                          onClick={e => { e.stopPropagation(); handleDownloadDiagram(); }}
+                          title="Download diagram.json"
+                          style={{ background: 'none', border: 'none', color: 'var(--text3)', cursor: 'pointer', padding: '1px 3px', borderRadius: 4, display: 'flex', alignItems: 'center' }}
+                          onMouseEnter={e => { e.currentTarget.style.color = 'var(--accent)'; }}
+                          onMouseLeave={e => { e.currentTarget.style.color = 'var(--text3)'; }}
+                        >
+                          <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" /><polyline points="7 10 12 15 17 10" /><line x1="12" y1="15" x2="12" y2="3" /></svg>
+                        </button>
+                      </div>
+                    </div>
+                  </>
                 )}
-                {!q && (
-                  <div style={{ padding: '10px 12px', fontSize: 12, color: 'var(--text3)' }}>Type to search components...</div>
+
+                {codeLeftPanel === 'library' && (
+                  <>
+                    <div style={{ padding: '10px 12px 6px', fontSize: 11, fontWeight: 700, color: 'var(--text3)', textTransform: 'uppercase', letterSpacing: '0.08em', borderBottom: '1px solid var(--border)', flexShrink: 0 }}>Library Manager</div>
+                    <div style={{ display: 'flex', flexDirection: 'column', flex: 1, overflow: 'hidden', padding: '10px 10px 0' }}>
+
+                      {/* Status / message banner */}
+                      {libMessage && (
+                        <div style={{ padding: '6px 10px', borderRadius: 6, marginBottom: 8, fontSize: 11, background: libMessage.type === 'error' ? 'rgba(255,68,68,0.1)' : 'rgba(0,230,118,0.1)', color: libMessage.type === 'error' ? 'var(--red)' : 'var(--green)', border: `1px solid ${libMessage.type === 'error' ? 'rgba(255,68,68,0.3)' : 'rgba(0,230,118,0.3)'}`, flexShrink: 0 }}>{libMessage.text}</div>
+                      )}
+
+                      {/* Admin-only: Search + Install */}
+                      {isAdminAuthenticated && (<>
+                        <form onSubmit={handleSearchLibraries} style={{ display: 'flex', gap: 5, marginBottom: 8, flexShrink: 0 }}>
+                          <input
+                            style={{ ...S.paletteSearch, flex: 1, marginBottom: 0, fontSize: 11 }}
+                            placeholder="Search Arduino libraries..."
+                            value={libQuery}
+                            onChange={e => setLibQuery(e.target.value)}
+                          />
+                          <Btn color="var(--accent)" disabled={isSearchingLib}>{isSearchingLib ? '...' : 'Go'}</Btn>
+                        </form>
+                        {libResults.length > 0 && (
+                          <div className="panel-scroll" style={{ maxHeight: 200, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 6, marginBottom: 8, flexShrink: 0 }}>
+                            <div style={{ fontSize: 10, fontWeight: 'bold', color: 'var(--text3)', textTransform: 'uppercase', letterSpacing: 1, marginBottom: 2 }}>Search Results</div>
+                            {libResults.map((lib, idx) => (
+                              <div key={idx} style={{ background: 'var(--card)', border: '1px solid var(--border)', borderRadius: 8, padding: 10 }}>
+                                <div style={{ fontWeight: 700, fontSize: 12, color: 'var(--accent)', marginBottom: 3 }}>{lib.name}</div>
+                                <div style={{ fontSize: 11, color: 'var(--text2)', marginBottom: 6, lineHeight: 1.4 }}>{lib.sentence}</div>
+                                <Btn color="var(--green)" disabled={installingLib === lib.name} onClick={() => handleInstallLibrary(lib.name)}>
+                                  {installingLib === lib.name ? 'Installing...' : 'Install'}
+                                </Btn>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </>)}
+
+                      {/* Non-admin notice */}
+                      {!isAdminAuthenticated && (
+                        <div style={{ padding: '8px 10px', borderRadius: 6, marginBottom: 8, fontSize: 11, background: 'rgba(0,212,255,0.07)', color: 'var(--text3)', border: '1px solid var(--border)', flexShrink: 0 }}>
+                          Library installation is managed by admins. Use "Include" to add a library to your project.
+                        </div>
+                      )}
+
+                      {/* Upload custom zip — moved above scrollable list for easy access */}
+                      <div style={{ marginBottom: 8, flexShrink: 0 }}>
+                        <input type="file" accept=".zip" ref={zipLibInputRef} onChange={handleZipLibraryUpload} style={{ display: 'none' }} />
+                        <button
+                          onClick={() => zipLibInputRef.current?.click()}
+                          disabled={isUploadingZipLib}
+                          style={{ display: 'flex', alignItems: 'center', gap: 6, width: '100%', padding: '7px 10px', fontSize: 11, fontWeight: 600, background: isUploadingZipLib ? 'transparent' : 'rgba(0,212,255,0.07)', border: '1px dashed var(--accent)', color: isUploadingZipLib ? 'var(--text3)' : 'var(--accent)', borderRadius: 8, cursor: isUploadingZipLib ? 'not-allowed' : 'pointer', fontFamily: 'inherit', justifyContent: 'center', transition: 'background .15s' }}
+                          onMouseEnter={e => { if (!isUploadingZipLib) e.currentTarget.style.background = 'rgba(0,212,255,0.14)'; }}
+                          onMouseLeave={e => { if (!isUploadingZipLib) e.currentTarget.style.background = 'rgba(0,212,255,0.07)'; }}
+                        >
+                          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" /><polyline points="17 8 12 3 7 8" /><line x1="12" y1="3" x2="12" y2="15" /></svg>
+                          {isUploadingZipLib ? 'Uploading...' : 'Upload .zip Library'}
+                        </button>
+                      </div>
+
+                      {/* Scrollable library list */}
+                      <div className="panel-scroll" style={{ flex: 1, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 6, paddingRight: 2 }}>
+
+                        {/* Included Libraries — shown only when user has included at least one */}
+                        {includedLibraries.length > 0 && (
+                          <>
+                            <div style={{ fontSize: 10, fontWeight: 'bold', color: 'var(--green)', textTransform: 'uppercase', letterSpacing: 1, marginBottom: 2 }}>Included Libraries</div>
+                            {includedLibraries.map((libName, idx) => (
+                              <div key={idx} style={{ background: 'rgba(0,230,118,0.06)', border: '1px solid rgba(0,230,118,0.25)', borderRadius: 8, padding: 10 }}>
+                                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 4 }}>
+                                  <div style={{ fontWeight: 700, fontSize: 12, color: 'var(--text)' }}>{libName}</div>
+                                  <button
+                                    onClick={() => handleUnincludeLibrary(libName)}
+                                    title="Remove from libraries.txt"
+                                    style={{ display: 'flex', alignItems: 'center', gap: 4, padding: '3px 8px', fontSize: 10, fontWeight: 600, background: 'rgba(255,68,68,0.1)', border: '1px solid var(--red)', color: 'var(--red)', borderRadius: 5, cursor: 'pointer', fontFamily: 'inherit', transition: 'background .15s', flexShrink: 0 }}
+                                    onMouseEnter={e => e.currentTarget.style.background = 'rgba(255,68,68,0.2)'}
+                                    onMouseLeave={e => e.currentTarget.style.background = 'rgba(255,68,68,0.1)'}
+                                  >
+                                    <svg width="9" height="9" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><line x1="18" y1="6" x2="6" y2="18" /><line x1="6" y1="6" x2="18" y2="18" /></svg>
+                                    Uninclude
+                                  </button>
+                                </div>
+                                <div style={{ fontSize: 10, color: 'var(--text3)', marginTop: 2 }}>Active in libraries.txt</div>
+                              </div>
+                            ))}
+                            <div style={{ height: 1, background: 'var(--border)', margin: '4px 0' }} />
+                          </>
+                        )}
+
+                        {/* Installed libraries */}
+                        <div style={{ fontSize: 10, fontWeight: 'bold', color: 'var(--text3)', textTransform: 'uppercase', letterSpacing: 1, marginBottom: 2 }}>Installed Libraries</div>
+                        {libInstalled.length === 0 ? (
+                          <div style={{ fontSize: 11, color: 'var(--text3)', fontStyle: 'italic' }}>No libraries installed on server yet.</div>
+                        ) : libInstalled.map((lib, idx) => {
+                          const name = lib.library?.name || lib.name || '?';
+                          const version = lib.library?.version || lib.version || '';
+                          const website = lib.library?.website || lib.website || `https://www.arduino.cc/reference/en/libraries/${encodeURIComponent(name.toLowerCase().replace(/\s+/g, '-'))}/`;
+                          const isIncluded = includedLibraries.includes(name);
+                          return (
+                            <div key={idx} style={{ background: 'var(--card)', border: '1px solid var(--border)', borderRadius: 8, padding: 10 }}>
+                              <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 4, marginBottom: 4 }}>
+                                <div style={{ fontWeight: 700, fontSize: 12, color: 'var(--text)' }}>{name}</div>
+                                <a href={website} target="_blank" rel="noopener noreferrer" title="Open Arduino library page" style={{ color: 'var(--accent)', flexShrink: 0, lineHeight: 1, marginTop: 1 }}>
+                                  <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" /><polyline points="15 3 21 3 21 9" /><line x1="10" y1="14" x2="21" y2="3" /></svg>
+                                </a>
+                              </div>
+                              {version && <div style={{ fontSize: 10, color: 'var(--text3)', fontFamily: 'JetBrains Mono, monospace', marginBottom: 6 }}>v{version}</div>}
+                              {isIncluded ? (
+                                <button
+                                  onClick={() => handleUnincludeLibrary(name)}
+                                  title="Remove from libraries.txt"
+                                  style={{ display: 'flex', alignItems: 'center', gap: 5, padding: '4px 9px', fontSize: 11, fontWeight: 600, background: 'rgba(0,230,118,0.1)', border: '1px solid var(--green)', color: 'var(--green)', borderRadius: 6, cursor: 'pointer', fontFamily: 'inherit', transition: 'background .15s' }}
+                                  onMouseEnter={e => e.currentTarget.style.background = 'rgba(0,230,118,0.2)'}
+                                  onMouseLeave={e => e.currentTarget.style.background = 'rgba(0,230,118,0.1)'}
+                                >
+                                  <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><polyline points="20 6 9 17 4 12" /></svg>
+                                  Included
+                                </button>
+                              ) : (
+                                <button
+                                  onClick={() => handleIncludeLibrary(name)}
+                                  title="Add to libraries.txt"
+                                  style={{ display: 'flex', alignItems: 'center', gap: 5, padding: '4px 9px', fontSize: 11, fontWeight: 600, background: 'rgba(0,212,255,0.1)', border: '1px solid var(--accent)', color: 'var(--accent)', borderRadius: 6, cursor: 'pointer', fontFamily: 'inherit', transition: 'background .15s' }}
+                                  onMouseEnter={e => e.currentTarget.style.background = 'rgba(0,212,255,0.2)'}
+                                  onMouseLeave={e => e.currentTarget.style.background = 'rgba(0,212,255,0.1)'}
+                                >
+                                  <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><line x1="12" y1="5" x2="12" y2="19" /><line x1="5" y1="12" x2="19" y2="12" /></svg>
+                                  Include
+                                </button>
+                              )}
+                            </div>
+                          );
+                        })}
+
+                        {/* Custom zip libraries */}
+                        {customLibs.length > 0 && <>
+                          <div style={{ fontSize: 10, fontWeight: 'bold', color: 'var(--text3)', textTransform: 'uppercase', letterSpacing: 1, marginTop: 8, marginBottom: 2 }}>Custom (Zip)</div>
+                          {customLibs.map((lib, idx) => {
+                            const isIncluded = includedLibraries.includes(lib.libName);
+                            return (
+                              <div key={idx} style={{ background: 'var(--card)', border: '1px solid var(--border)', borderRadius: 8, padding: 10 }}>
+                                <div style={{ fontWeight: 700, fontSize: 12, color: 'var(--purple)' }}>{lib.libName}</div>
+                                <div style={{ fontSize: 10, color: 'var(--text3)', fontFamily: 'JetBrains Mono, monospace', marginTop: 3, marginBottom: 6 }}>Isolated · Session only</div>
+                                {isIncluded ? (
+                                  <button
+                                    onClick={() => handleUnincludeLibrary(lib.libName)}
+                                    title="Remove from libraries.txt"
+                                    style={{ display: 'flex', alignItems: 'center', gap: 5, padding: '4px 9px', fontSize: 11, fontWeight: 600, background: 'rgba(0,230,118,0.1)', border: '1px solid var(--green)', color: 'var(--green)', borderRadius: 6, cursor: 'pointer', fontFamily: 'inherit', transition: 'background .15s' }}
+                                    onMouseEnter={e => e.currentTarget.style.background = 'rgba(0,230,118,0.2)'}
+                                    onMouseLeave={e => e.currentTarget.style.background = 'rgba(0,230,118,0.1)'}
+                                  >
+                                    <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><polyline points="20 6 9 17 4 12" /></svg>
+                                    Included
+                                  </button>
+                                ) : (
+                                  <button
+                                    onClick={() => handleIncludeLibrary(lib.libName)}
+                                    title="Add to libraries.txt"
+                                    style={{ display: 'flex', alignItems: 'center', gap: 5, padding: '4px 9px', fontSize: 11, fontWeight: 600, background: 'rgba(168,85,247,0.1)', border: '1px solid var(--purple)', color: 'var(--purple)', borderRadius: 6, cursor: 'pointer', fontFamily: 'inherit', transition: 'background .15s' }}
+                                    onMouseEnter={e => e.currentTarget.style.background = 'rgba(168,85,247,0.2)'}
+                                    onMouseLeave={e => e.currentTarget.style.background = 'rgba(168,85,247,0.1)'}
+                                  >
+                                    <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><line x1="12" y1="5" x2="12" y2="19" /><line x1="5" y1="12" x2="19" y2="12" /></svg>
+                                    Include
+                                  </button>
+                                )}
+                              </div>
+                            );
+                          })}
+                        </>}
+
+                      </div>
+                    </div>
+                  </>
                 )}
               </div>
-            );
-          })()}
-        </main>
+            )}
+          </div>
+
+          {/* Code editor area: file tabs + editor */}
+          <div style={{ flex: 1, display: 'flex', flexDirection: 'column', overflow: 'hidden', background: 'var(--bg)' }}>
+            {/* File tabs bar */}
+            <div style={{ display: 'flex', alignItems: 'center', background: 'var(--bg2)', borderBottom: '1px solid var(--border)', overflowX: 'auto', flexShrink: 0, height: 38, paddingLeft: 4 }}>
+              {codeFiles.map(f => (
+                <div
+                  key={f.id}
+                  onClick={() => switchCodeFile(f.id)}
+                  onContextMenu={e => { e.preventDefault(); e.stopPropagation(); setFileTabMenu({ fileId: f.id, x: e.clientX, y: e.clientY }); }}
+                  style={{ display: 'flex', alignItems: 'center', gap: 5, padding: '0 8px 0 10px', height: '100%', borderRight: '1px solid var(--border)', cursor: 'pointer', flexShrink: 0, background: !activeDiagramView && f.id === activeCodeFileId ? 'var(--bg)' : 'transparent', borderBottom: !activeDiagramView && f.id === activeCodeFileId ? '2px solid var(--accent)' : '2px solid transparent', marginBottom: -1, transition: 'background 0.12s' }}
+                  onMouseEnter={e => { if (activeDiagramView || f.id !== activeCodeFileId) e.currentTarget.style.background = 'var(--card)'; }}
+                  onMouseLeave={e => { if (activeDiagramView || f.id !== activeCodeFileId) e.currentTarget.style.background = 'transparent'; }}
+                >
+                  {renamingCodeFile === f.id ? (
+                    <input
+                      autoFocus
+                      value={codeFileRenameInput}
+                      onChange={e => setCodeFileRenameInput(e.target.value)}
+                      onBlur={() => commitCodeFileRename(f.id, codeFileRenameInput)}
+                      onKeyDown={e => { if (e.key === 'Enter') commitCodeFileRename(f.id, codeFileRenameInput); if (e.key === 'Escape') setRenamingCodeFile(null); e.stopPropagation(); }}
+                      onClick={e => e.stopPropagation()}
+                      style={{ background: 'transparent', border: '1px solid var(--accent)', borderRadius: 3, padding: '1px 4px', fontSize: 12, color: 'var(--text)', outline: 'none', fontFamily: 'inherit', width: 100 }}
+                    />
+                  ) : (
+                    <span style={{ fontSize: 12, color: !activeDiagramView && f.id === activeCodeFileId ? 'var(--text)' : 'var(--text3)', fontFamily: "'JetBrains Mono', monospace", whiteSpace: 'nowrap' }}>{f.name}</span>
+                  )}
+                </div>
+              ))}
+              {/* diagram.json tab */}
+              <div
+                onClick={() => setActiveDiagramView(true)}
+                style={{ display: 'flex', alignItems: 'center', gap: 5, padding: '0 10px', height: '100%', borderRight: '1px solid var(--border)', cursor: 'pointer', flexShrink: 0, background: activeDiagramView ? 'var(--bg)' : 'transparent', borderBottom: activeDiagramView ? '2px solid #a855f7' : '2px solid transparent', marginBottom: -1, transition: 'background 0.12s' }}
+                onMouseEnter={e => { if (!activeDiagramView) e.currentTarget.style.background = 'var(--card)'; }}
+                onMouseLeave={e => { if (!activeDiagramView) e.currentTarget.style.background = 'transparent'; }}
+                title="View circuit diagram"
+              >
+                <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke={activeDiagramView ? '#a855f7' : 'currentColor'} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" /><polyline points="14 2 14 8 20 8" /></svg>
+                <span style={{ fontSize: 12, color: activeDiagramView ? '#a855f7' : 'var(--text3)', fontFamily: "'JetBrains Mono', monospace", whiteSpace: 'nowrap', fontStyle: 'italic' }}>diagram.json</span>
+              </div>
+              <button
+                onClick={addCodeFile}
+                style={{ flexShrink: 0, height: '100%', padding: '0 12px', background: 'none', border: 'none', color: 'var(--text3)', cursor: 'pointer', fontSize: 20, lineHeight: 1, display: 'flex', alignItems: 'center', borderRight: '1px solid var(--border)' }}
+                title="Add new file"
+              >+</button>
+            </div>
+
+            {/* File tab 3-dot context menu */}
+            {fileTabMenu && (
+              <div
+                style={{ position: 'fixed', left: fileTabMenu.x, top: fileTabMenu.y, zIndex: 9999, background: 'var(--bg2)', border: '1px solid var(--border)', borderRadius: 8, boxShadow: '0 6px 24px rgba(0,0,0,.35)', padding: 4, display: 'flex', flexDirection: 'column', gap: 1, minWidth: 140 }}
+                onMouseDown={e => e.stopPropagation()}
+                onClick={e => e.stopPropagation()}
+              >
+                <button
+                  className="sim-menu-item"
+                  onClick={() => { setRenamingCodeFile(fileTabMenu.fileId); setCodeFileRenameInput(codeFiles.find(f => f.id === fileTabMenu.fileId)?.name || ''); setFileTabMenu(null); }}
+                >
+                  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7" /><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z" /></svg>
+                  Rename
+                </button>
+                <button
+                  className="sim-menu-item"
+                  onClick={() => { copyCodeFile(fileTabMenu.fileId); setFileTabMenu(null); }}
+                >
+                  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="9" y="9" width="13" height="13" rx="2" /><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" /></svg>
+                  Make Copy
+                </button>
+                <button
+                  className="sim-menu-item"
+                  onClick={() => {
+                    const fileId = fileTabMenu.fileId;
+                    const fileName = codeFiles.find(f => f.id === fileId)?.name || 'file.txt';
+                    const content = fileId === activeCodeFileId ? code : (codeFilesContent[fileId] || '');
+                    const blob = new Blob([content], { type: 'text/plain' });
+                    const url = URL.createObjectURL(blob);
+                    const a = document.createElement('a');
+                    a.href = url;
+                    a.download = fileName;
+                    a.click();
+                    URL.revokeObjectURL(url);
+                    setFileTabMenu(null);
+                  }}
+                >
+                  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" /><polyline points="7 10 12 15 17 10" /><line x1="12" y1="15" x2="12" y2="3" /></svg>
+                  Download
+                </button>
+                <button
+                  className={`sim-menu-item${codeFiles.length <= 1 ? '' : ' sim-menu-item--danger'}`}
+                  disabled={codeFiles.length <= 1}
+                  onClick={() => { deleteCodeFile(fileTabMenu.fileId); setFileTabMenu(null); }}
+                >
+                  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><polyline points="3 6 5 6 21 6" /><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6" /><path d="M10 11v6M14 11v6" /></svg>
+                  Delete
+                </button>
+              </div>
+            )}
+
+            {/* Code editor / Diagram viewer */}
+            {activeDiagramView ? (
+              <div className="panel-scroll" style={{ flex: 1, overflow: 'auto', background: 'var(--code-bg)', transition: 'background 0.3s ease', position: 'relative' }}>
+                <div style={{ position: 'sticky', top: 0, zIndex: 2, background: 'rgba(0,0,0,0.5)', backdropFilter: 'blur(4px)', padding: '6px 16px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', borderBottom: '1px solid rgba(168,85,247,0.3)' }}>
+                  <span style={{ fontSize: 12, color: '#a855f7', fontWeight: 600, fontFamily: "'JetBrains Mono', monospace" }}>diagram.json — read only</span>
+                  <button
+                    onClick={handleDownloadDiagram}
+                    style={{ display: 'flex', alignItems: 'center', gap: 5, padding: '3px 10px', fontSize: 11, fontWeight: 600, background: 'rgba(168,85,247,0.15)', border: '1px solid rgba(168,85,247,0.4)', color: '#a855f7', borderRadius: 6, cursor: 'pointer', fontFamily: 'inherit' }}
+                    onMouseEnter={e => e.currentTarget.style.background = 'rgba(168,85,247,0.25)'}
+                    onMouseLeave={e => e.currentTarget.style.background = 'rgba(168,85,247,0.15)'}
+                  >
+                    <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" /><polyline points="7 10 12 15 17 10" /><line x1="12" y1="15" x2="12" y2="3" /></svg>
+                    Download
+                  </button>
+                </div>
+                <pre style={{ fontFamily: "'JetBrains Mono', monospace", fontSize: 12, lineHeight: 1.7, padding: 16, color: 'var(--code-text)', margin: 0, whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>
+                  {JSON.stringify({
+                    board,
+                    components: components.map(c => ({
+                      id: c.id, type: c.type, x: c.x, y: c.y,
+                      ...(c.attrs && Object.keys(c.attrs).length > 0 ? { attrs: c.attrs } : {}),
+                      ...(c.rotation ? { rotation: c.rotation } : {}),
+                    })),
+                    connections: wires.map(w => ({
+                      from: w.from, to: w.to,
+                      ...(w.fromLabel ? { fromLabel: w.fromLabel } : {}),
+                      ...(w.toLabel ? { toLabel: w.toLabel } : {}),
+                      ...(w.color ? { color: w.color } : {}),
+                      ...(w.waypoints?.length ? { waypoints: w.waypoints } : {}),
+                    })),
+                  }, null, 2)}
+                </pre>
+              </div>
+            ) : (
+              <div className="panel-scroll" style={{ flex: 1, overflow: 'auto', background: 'var(--code-bg)', transition: 'background 0.3s ease' }}>
+                <Editor
+                  value={code}
+                  onValueChange={c => setCode(c)}
+                  highlight={c => Prism.highlight(c, Prism.languages.cpp, 'cpp')}
+                  padding={16}
+                  style={{ fontFamily: "'JetBrains Mono', monospace", fontSize: 13, lineHeight: 1.7, minHeight: '100%', color: 'var(--code-text)', border: 'none', outline: 'none', resize: 'none', background: 'transparent' }}
+                  textareaClassName="editor-textarea"
+                />
+              </div>
+            )}
+          </div>
+
+        </> /* end activeView === 'code' */}
 
         {/* RIGHT PANEL */}
-        <aside style={{ ...S.rightPanel, width: isPanelOpen ? panelWidth : 40, transition: isDragging ? 'none' : 'width 0.2s cubic-bezier(0.4, 0, 0.2, 1)' }}>
+        <aside
+          style={{ ...S.rightPanel, width: isPanelOpen ? panelWidth : 40, transition: isDragging ? 'none' : 'width 0.2s cubic-bezier(0.4, 0, 0.2, 1)' }}
+        >
           {/* Drag Handle */}
           {isPanelOpen && (
             <div
@@ -3430,97 +4467,39 @@ export default function SimulatorPage() {
               {/* Code editor */}
               <div style={S.codePanel}>
                 <div style={S.codeTabs}>
-                  {['code', 'libraries', 'serial', 'plotter'].map(t => (
+                  {['console', 'serial', 'plotter'].map(t => (
                     <button
                       key={t}
                       style={{ ...S.codeTab, ...(codeTab === t ? S.codeTabActive : {}) }}
                       onClick={() => setCodeTab(t)}
                     >
-                      {t === 'code' ? '{ } Code' : t === 'libraries' ? ' Libraries' : t === 'serial' ? ' Serial' : ' Plotter'}
+                      {t === 'console' ? '⬛ Console' : t === 'serial' ? ' Serial' : ' Plotter'}
                     </button>
                   ))}
                 </div>
-                {codeTab === 'code' && (
-                  <div className="panel-scroll" style={{ flex: 1, overflow: 'auto', background: 'var(--bg)' }}>
-                    <Editor
-                      value={code}
-                      onValueChange={code => setCode(code)}
-                      highlight={code => Prism.highlight(code, Prism.languages.cpp, 'cpp')}
-                      padding={14}
-                      style={{
-                        fontFamily: "'JetBrains Mono',monospace",
-                        fontSize: 12,
-                        lineHeight: 1.7,
-                        minHeight: '100%',
-                        color: 'var(--text)',
-                        border: 'none',
-                        outline: 'none',
-                        resize: 'none'
-                      }}
-                      textareaClassName="editor-textarea"
-                    />
-                  </div>
-                )}
-                {codeTab === 'libraries' && (
-                  <div style={{ display: 'flex', flexDirection: 'column', flex: 1, overflow: 'hidden', padding: 12, background: 'var(--bg)' }}>
-                    <form onSubmit={handleSearchLibraries} style={{ display: 'flex', gap: 6, marginBottom: 16 }}>
-                      <input
-                        style={S.serialInput}
-                        placeholder="Search for an Arduino library..."
-                        value={libQuery}
-                        onChange={e => setLibQuery(e.target.value)}
-                      />
-                      <Btn color="var(--accent)" disabled={isSearchingLib}>
-                        {isSearchingLib ? '...' : 'Search'}
-                      </Btn>
-                    </form>
-
-                    {libMessage && (
-                      <div style={{ padding: '8px 12px', borderRadius: 6, marginBottom: 12, fontSize: 13, background: libMessage.type === 'error' ? 'rgba(255,68,68,0.1)' : 'rgba(0,230,118,0.1)', color: libMessage.type === 'error' ? 'var(--red)' : 'var(--green)', border: `1px solid ${libMessage.type === 'error' ? 'rgba(255,68,68,0.3)' : 'rgba(0,230,118,0.3)'}` }}>
-                        {libMessage.text}
-                      </div>
-                    )}
-
-                    <div className="panel-scroll" style={{ flex: 1, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 10, paddingRight: 4 }}>
-                      {libResults.length > 0 && <div style={{ fontSize: 11, fontWeight: 'bold', color: 'var(--text2)', textTransform: 'uppercase', letterSpacing: 1, marginTop: 8 }}>Search Results</div>}
-                      {libResults.map((lib, idx) => (
-                        <div key={idx} style={{ background: 'var(--card)', border: '1px solid var(--border)', borderRadius: 8, padding: 12 }}>
-                          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 6 }}>
-                            <div style={{ fontWeight: 700, fontSize: 14, color: 'var(--accent)' }}>{lib.name}</div>
-                            <Btn
-                              color="var(--green)"
-                              disabled={installingLib === lib.name}
-                              onClick={() => handleInstallLibrary(lib.name)}
-                            >
-                              {installingLib === lib.name ? 'Installing...' : 'Install'}
-                            </Btn>
-                          </div>
-                          <div style={{ fontSize: 13, color: 'var(--text2)', marginBottom: 8, lineHeight: 1.4 }}>{lib.sentence}</div>
-                          <div style={{ display: 'flex', gap: 12, fontSize: 11, color: 'var(--text3)', fontFamily: 'JetBrains Mono, monospace' }}>
-                            <span>v{lib.version}</span>
-                            <span>{lib.author}</span>
-                          </div>
+                {codeTab === 'console' && (
+                  <div style={{ display: 'flex', flexDirection: 'column', flex: 1, background: 'var(--bg)', overflow: 'hidden' }}>
+                    {/* Console toolbar */}
+                    <div style={S.serialToolbar}>
+                      <span style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 11, color: isRunning ? 'var(--green)' : 'var(--text3)' }}>
+                        <span style={{ width: 7, height: 7, borderRadius: '50%', background: isRunning ? 'var(--green)' : 'var(--text3)', boxShadow: isRunning ? '0 0 6px var(--green)' : 'none', animation: isRunning ? 'pulse 1.2s infinite' : 'none', flexShrink: 0 }} />
+                        {isRunning ? 'Live' : 'Idle'}
+                      </span>
+                      <div style={{ flex: 1 }} />
+                      <button style={S.serialCtrlBtn} onClick={() => setConsoleHistory([])} title="Clear console">🗑 Clear</button>
+                    </div>
+                    {/* Console output — build logs & system messages only (Arduino serial output is in Serial tab) */}
+                    <div className="panel-scroll" style={{ ...S.serialOutput, background: 'var(--bg)', padding: '4px 0' }}>
+                      {consoleHistory.length === 0 ? (
+                        <div style={{ padding: '16px 14px', fontSize: 12, color: 'var(--text3)', fontFamily: 'JetBrains Mono, monospace' }}>
+                          {isRunning ? 'Simulation running. Build log appears here.' : 'Run your sketch to see build output here.'}
+                        </div>
+                      ) : consoleHistory.map((line, i) => (
+                        <div key={i} style={{ ...S.serialLine, background: i % 2 === 0 ? 'transparent' : 'rgba(128,128,128,0.05)', color: line.dir === 'error' ? 'var(--red)' : line.dir === 'success' ? 'var(--green)' : 'var(--text2)' }}>
+                          <span style={S.serialTs}>{line.ts}</span>
+                          <span style={{ flex: 1, wordBreak: 'break-all', fontSize: 11 }}>{line.text}</span>
                         </div>
                       ))}
-
-                      {libResults.length === 0 && (
-                        <>
-                          <div style={{ fontSize: 11, fontWeight: 'bold', color: 'var(--text2)', textTransform: 'uppercase', letterSpacing: 1, marginTop: 8 }}>Installed on Host Server</div>
-                          {libInstalled.length === 0 ? (
-                            <div style={{ fontSize: 13, color: 'var(--text3)' }}>No external libraries installed.</div>
-                          ) : (
-                            libInstalled.map((lib, idx) => (
-                              <div key={idx} style={{ background: 'var(--card)', border: '1px solid var(--border)', borderRadius: 8, padding: 12, opacity: 0.85 }}>
-                                <div style={{ fontWeight: 700, fontSize: 14, color: 'var(--text)' }}>{lib.library.name}</div>
-                                <div style={{ display: 'flex', gap: 12, fontSize: 11, color: 'var(--text3)', fontFamily: 'JetBrains Mono, monospace', marginTop: 6 }}>
-                                  <span>v{lib.library.version}</span>
-                                  <span>Installed</span>
-                                </div>
-                              </div>
-                            ))
-                          )}
-                        </>
-                      )}
                     </div>
                   </div>
                 )}
@@ -3723,28 +4702,244 @@ export default function SimulatorPage() {
             </div>
           )}
         </aside>
+
+        {/* MY PROJECTS SIDEBAR */}
+        <aside style={{
+          ...S.projectsSidebar,
+          width: showProjectsSidebar ? 320 : 0,
+          borderLeft: showProjectsSidebar ? '1px solid var(--border)' : 'none',
+        }}>
+          {showProjectsSidebar && (<>
+            {/* Sidebar header */}
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '14px 16px 0', flexShrink: 0 }}>
+              <span style={{ fontSize: 14, fontWeight: 700, color: 'var(--text)' }}>My Projects</span>
+              <button onClick={() => setShowProjectsSidebar(false)} style={{ background: 'none', border: 'none', color: 'var(--text3)', cursor: 'pointer', fontSize: 18, lineHeight: 1, padding: '2px 6px' }}>✕</button>
+            </div>
+
+            {/* Nav tabs */}
+            <div style={{ display: 'flex', gap: 2, padding: '10px 12px 0', flexShrink: 0 }}>
+              {[
+                { id: 'favourites', label: '★ Fav' },
+                { id: 'projects', label: 'Projects' },
+                { id: 'custom', label: 'Custom' },
+                { id: 'settings', label: '⚙ Settings' },
+              ].map(tab => (
+                <button
+                  key={tab.id}
+                  style={{
+                    flex: 1, padding: '6px 4px', borderRadius: '6px 6px 0 0',
+                    background: projectsSidebarTab === tab.id ? 'var(--card)' : 'transparent',
+                    border: projectsSidebarTab === tab.id ? '1px solid var(--border)' : '1px solid transparent',
+                    borderBottom: projectsSidebarTab === tab.id ? '1px solid var(--card)' : '1px solid var(--border)',
+                    color: projectsSidebarTab === tab.id ? 'var(--accent)' : 'var(--text3)',
+                    fontSize: 11, fontWeight: 600, cursor: 'pointer', fontFamily: 'inherit',
+                  }}
+                  onClick={() => setProjectsSidebarTab(tab.id)}
+                >{tab.label}</button>
+              ))}
+            </div>
+            <div style={{ height: 1, background: 'var(--border)', flexShrink: 0 }} />
+
+            {/* Tab content */}
+            <div style={{ flex: 1, overflowY: 'auto', padding: '8px' }}>
+
+              {/* FAVOURITES TAB */}
+              {projectsSidebarTab === 'favourites' && (
+                <div>
+                  <div style={{ fontSize: 11, color: 'var(--text3)', padding: '4px 4px 8px' }}>Starred projects appear here.</div>
+                  {myProjects.filter(p => favouriteProjectIds.includes(p.id)).length === 0 ? (
+                    <div style={{ color: 'var(--text3)', fontSize: 13, textAlign: 'center', padding: '32px 0' }}>
+                      No favourites yet.<br />Star a project from the Projects tab.
+                    </div>
+                  ) : myProjects.filter(p => favouriteProjectIds.includes(p.id)).map(proj => (
+                    <ProjectCard key={proj.id} proj={proj} currentProjectId={currentProjectId} renamingProjectId={renamingProjectId} renameValue={renameValue} setRenameValue={setRenameValue} handleConfirmRename={handleConfirmRename} setRenamingProjectId={setRenamingProjectId} handleLoadProject={handleLoadProject} isRunning={isRunning} setShowProjectsSidebar={setShowProjectsSidebar} onContextMenu={(proj, x, y) => setProjContextMenu({ proj, x, y })} S={S} />
+                  ))}
+                </div>
+              )}
+
+              {/* PROJECTS TAB */}
+              {projectsSidebarTab === 'projects' && (
+                <div>
+                  <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: 8 }}>
+                    <Btn color="var(--accent)" onClick={() => { setShowProjectsSidebar(false); handleNewProject(); }}>+ New</Btn>
+                  </div>
+                  {myProjects.length === 0 ? (
+                    <div style={{ color: 'var(--text3)', fontSize: 13, textAlign: 'center', padding: '32px 0' }}>
+                      No saved projects yet.<br />Your circuits are auto-saved as you work.
+                    </div>
+                  ) : myProjects.map(proj => (
+                    <ProjectCard key={proj.id} proj={proj} currentProjectId={currentProjectId} renamingProjectId={renamingProjectId} renameValue={renameValue} setRenameValue={setRenameValue} handleConfirmRename={handleConfirmRename} setRenamingProjectId={setRenamingProjectId} handleLoadProject={handleLoadProject} isRunning={isRunning} setShowProjectsSidebar={setShowProjectsSidebar} onContextMenu={(proj, x, y) => setProjContextMenu({ proj, x, y })} S={S} />
+                  ))}
+                </div>
+              )}
+
+              {/* CUSTOM COMPONENTS TAB */}
+              {projectsSidebarTab === 'custom' && (
+                <div>
+                  <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: 8 }}>
+                    <Btn color="var(--accent)" onClick={() => setShowCreateComponentModal(true)}>+ Create</Btn>
+                  </div>
+                  <div style={{ color: 'var(--text3)', fontSize: 13, textAlign: 'center', padding: '32px 0' }}>
+                    Custom components will appear here.
+                  </div>
+                </div>
+              )}
+
+              {/* SETTINGS TAB */}
+              {projectsSidebarTab === 'settings' && (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 8, padding: '4px 0' }}>
+                  <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--text3)', textTransform: 'uppercase', letterSpacing: '.08em', padding: '4px 4px 8px' }}>Data Management</div>
+
+                  <button style={S.settingsBtn} onClick={handleBackupWorkflow}>
+                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" /><polyline points="7 10 12 15 17 10" /><line x1="12" y1="15" x2="12" y2="3" /></svg>
+                    Backup
+                    <span style={{ marginLeft: 'auto', fontSize: 11, color: 'var(--text3)' }}>Download ZIP</span>
+                  </button>
+
+                  <button style={S.settingsBtn} onClick={() => backupRestoreInputRef.current?.click()}>
+                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" /><polyline points="17 8 12 3 7 8" /><line x1="12" y1="3" x2="12" y2="15" /></svg>
+                    Restore
+                    <span style={{ marginLeft: 'auto', fontSize: 11, color: 'var(--text3)' }}>From ZIP</span>
+                  </button>
+
+                  {isAuthenticated && (
+                    <button style={S.settingsBtn} onClick={handleSyncToCloud}>
+                      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><polyline points="1 4 1 10 7 10" /><polyline points="23 20 23 14 17 14" /><path d="M20.49 9A9 9 0 0 0 5.64 5.64L1 10M23 14l-4.64 4.36A9 9 0 0 1 3.51 15" /></svg>
+                      Sync to Cloud
+                      <span style={{ marginLeft: 'auto', fontSize: 11, color: 'var(--text3)' }}>Upload</span>
+                    </button>
+                  )}
+
+                  {isAuthenticated && (
+                    <>
+                      <div style={{ height: 1, background: 'var(--border)', margin: '4px 0' }} />
+                      <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--text3)', textTransform: 'uppercase', letterSpacing: '.08em', padding: '4px 4px 8px' }}>Account</div>
+                      <button style={{ ...S.settingsBtn, borderColor: 'var(--red)', color: 'var(--red)' }} onClick={() => { logout(); setShowProjectsSidebar(false); }}>
+                        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" /><polyline points="16 17 21 12 16 7" /><line x1="21" y1="12" x2="9" y2="12" /></svg>
+                        Logout
+                      </button>
+                    </>
+                  )}
+                </div>
+              )}
+
+            </div>
+
+            {/* Sidebar footer — Sign In / User info + Switch */}
+            <div style={{ borderTop: '1px solid var(--border)', padding: '10px 14px', display: 'flex', alignItems: 'center', gap: 8, justifyContent: 'space-between', flexShrink: 0 }}>
+              {/* Left: Sign In or user info */}
+              {!isAuthenticated ? (
+                <Btn color="var(--accent)" onClick={() => { const lastEmail = localStorage.getItem('ohw_last_email'); navigate('/login', lastEmail ? { state: { email: lastEmail } } : undefined); }} title="Sign in to access projects from any device">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4" /><polyline points="10 17 15 12 10 7" /><line x1="15" y1="12" x2="3" y2="12" /></svg>
+                  Sign In
+                </Btn>
+              ) : (
+                <span style={{ fontSize: 12, color: 'var(--text2)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', flex: 1 }}>
+                  {user?.name || 'Signed in'}
+                </span>
+              )}
+              {/* Right: Switch Local ↔ Cloud */}
+              <div style={S.switchToggle} title={isAuthenticated ? 'Switch to Local mode' : 'Switch to Cloud account'}>
+                <button
+                  style={{ ...S.switchBtn, ...((!isAuthenticated) ? S.switchBtnActive : {}) }}
+                  onClick={() => { if (isAuthenticated) { if (user?.email) localStorage.setItem('ohw_last_email', user.email); logout(); } }}
+                >Local</button>
+                <button
+                  style={{ ...S.switchBtn, ...(isAuthenticated ? S.switchBtnActive : {}) }}
+                  onClick={() => { if (!isAuthenticated) { const lastEmail = localStorage.getItem('ohw_last_email'); navigate('/login', lastEmail ? { state: { email: lastEmail } } : undefined); } }}
+                >Cloud</button>
+              </div>
+            </div>
+          </>)}
+        </aside>
+
       </div>
 
-    {/* ── SAVE DIALOG ──────────────────────────────────────────────────────── */}
-    {showSaveDialog && (
-      <div style={S.modalOverlay} onClick={() => setShowSaveDialog(false)}>
-        <div style={S.modalBox} onClick={e => e.stopPropagation()}>
-          <div style={S.modalTitle}>Save Project</div>
-          <input
-            autoFocus
-            style={{ ...S.paletteSearch, marginBottom: 16, fontSize: 14, padding: '10px 12px' }}
-            placeholder="Project name..."
-            value={saveDialogName}
-            onChange={e => setSaveDialogName(e.target.value)}
-            onKeyDown={e => { if (e.key === 'Enter') handleConfirmSave(); if (e.key === 'Escape') setShowSaveDialog(false); }}
-          />
-          <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
-            <Btn onClick={() => setShowSaveDialog(false)}>Cancel</Btn>
-            <Btn color="var(--accent)" onClick={handleConfirmSave}>Save</Btn>
+      {/* Project right-click context menu */}
+      {projContextMenu && (
+        <div
+          style={{ position: 'fixed', left: projContextMenu.x, top: Math.min(projContextMenu.y, window.innerHeight - 180), zIndex: 9999, background: 'var(--bg2)', border: '1px solid var(--border)', borderRadius: 8, boxShadow: '0 6px 24px rgba(0,0,0,.35)', padding: 4, display: 'flex', flexDirection: 'column', gap: 1, minWidth: 160 }}
+          onMouseDown={e => e.stopPropagation()}
+          onClick={e => e.stopPropagation()}
+        >
+          <div style={{ padding: '5px 10px 4px', fontSize: 10, fontWeight: 700, color: 'var(--text3)', textTransform: 'uppercase', borderBottom: '1px solid var(--border)', marginBottom: 2 }}>
+            {projContextMenu.proj.name || 'Untitled'}
+          </div>
+          <button className="sim-menu-item" onClick={() => { toggleFavourite(projContextMenu.proj.id); setProjContextMenu(null); }}>
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2" /></svg>
+            {favouriteProjectIds.includes(projContextMenu.proj.id) ? 'Unfavourite' : 'Favourite'}
+          </button>
+          <button className="sim-menu-item" onClick={() => { handleCopyProject(projContextMenu.proj); setProjContextMenu(null); }}>
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><rect x="9" y="9" width="13" height="13" rx="2" /><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" /></svg>
+            Make a Copy
+          </button>
+          <button className="sim-menu-item" onClick={() => { handleStartRename(projContextMenu.proj, { stopPropagation: () => { } }); setProjContextMenu(null); }}>
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7" /><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z" /></svg>
+            Rename
+          </button>
+          <button className="sim-menu-item sim-menu-item--danger" onClick={() => { handleDeleteProject(projContextMenu.proj.id); setProjContextMenu(null); }}>
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><polyline points="3 6 5 6 21 6" /><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6" /><path d="M10 11v6M14 11v6" /></svg>
+            Delete
+          </button>
+        </div>
+      )}
+
+      {/* ── SHARE MODAL ───────────────────────────────────────────────────────── */}
+      {showShareModal && (
+        <div style={S.modalOverlay} onClick={() => setShowShareModal(false)}>
+          <div style={S.modalBox} onClick={e => e.stopPropagation()}>
+            <div style={S.modalTitle}>Share Project</div>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 10, marginBottom: 18 }}>
+              {/* Share link */}
+              <div>
+                <div style={{ fontSize: 12, color: 'var(--text3)', marginBottom: 6 }}>Share Link</div>
+                <div style={{ display: 'flex', gap: 8 }}>
+                  <input
+                    readOnly
+                    value={window.location.href}
+                    style={{ ...S.paletteSearch, flex: 1, marginBottom: 0, fontSize: 12 }}
+                    onFocus={e => e.target.select()}
+                  />
+                  <Btn onClick={() => { navigator.clipboard?.writeText(window.location.href); }} title="Copy link">Copy</Btn>
+                </div>
+              </div>
+              <div style={{ height: 1, background: 'var(--border)' }} />
+              {/* Export PNG for sharing */}
+              <div>
+                <div style={{ fontSize: 12, color: 'var(--text3)', marginBottom: 6 }}>Export as PNG</div>
+                <Btn color="var(--purple)" onClick={() => { downloadPng(); setShowShareModal(false); }} disabled={isExporting}>
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" /><polyline points="7 10 12 15 17 10" /><line x1="12" y1="15" x2="12" y2="3" /></svg>
+                  {isExporting ? 'Exporting…' : 'Download PNG'}
+                </Btn>
+              </div>
+            </div>
+            <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+              <Btn onClick={() => setShowShareModal(false)}>Close</Btn>
+            </div>
           </div>
         </div>
-      </div>
-    )}
+      )}
+
+      {/* ── SAVE DIALOG ──────────────────────────────────────────────────────── */}
+      {showSaveDialog && (
+        <div style={S.modalOverlay} onClick={() => setShowSaveDialog(false)}>
+          <div style={S.modalBox} onClick={e => e.stopPropagation()}>
+            <div style={S.modalTitle}>Save Project</div>
+            <input
+              autoFocus
+              style={{ ...S.paletteSearch, marginBottom: 16, fontSize: 14, padding: '10px 12px' }}
+              placeholder="Project name..."
+              value={saveDialogName}
+              onChange={e => setSaveDialogName(e.target.value)}
+              onKeyDown={e => { if (e.key === 'Enter') handleConfirmSave(); if (e.key === 'Escape') setShowSaveDialog(false); }}
+            />
+            <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
+              <Btn onClick={() => setShowSaveDialog(false)}>Cancel</Btn>
+              <Btn color="var(--accent)" onClick={handleConfirmSave}>Save</Btn>
+            </div>
+          </div>
+        </div>
+      )}
 
 
     </div>
@@ -3790,6 +4985,52 @@ function Btn({ children, onClick, color, title, disabled, iconOnly }) {
   )
 }
 
+// ─── Project Card (used in My Projects sidebar) ──────────────────────────────
+function ProjectCard({ proj, currentProjectId, renamingProjectId, renameValue, setRenameValue, handleConfirmRename, setRenamingProjectId, handleLoadProject, isRunning, setShowProjectsSidebar, onContextMenu, S }) {
+  return (
+    <div
+      style={{
+        background: proj.id === currentProjectId ? 'rgba(100,180,255,.1)' : 'var(--card)',
+        border: `1px solid ${proj.id === currentProjectId ? 'var(--accent)' : 'var(--border)'}`,
+        borderRadius: 8, padding: '9px 12px', marginBottom: 6,
+        display: 'flex', alignItems: 'center', gap: 6, cursor: 'context-menu',
+      }}
+      onContextMenu={e => { e.preventDefault(); onContextMenu(proj, e.clientX, e.clientY); }}
+    >
+      <div style={{ flex: 1, minWidth: 0 }}>
+        {renamingProjectId === proj.id ? (
+          <input
+            autoFocus
+            style={{ ...S.paletteSearch, marginBottom: 0, fontSize: 13, padding: '4px 8px', width: '100%' }}
+            value={renameValue}
+            onChange={e => setRenameValue(e.target.value)}
+            onKeyDown={e => { if (e.key === 'Enter') handleConfirmRename(proj.id); if (e.key === 'Escape') setRenamingProjectId(null); }}
+            onClick={e => e.stopPropagation()}
+          />
+        ) : (
+          <div style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
+            <span style={{ fontWeight: 600, fontSize: 13, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+              {proj.name || 'Untitled'}
+            </span>
+            {proj.id === currentProjectId && <span style={{ fontSize: 10, color: 'var(--accent)', flexShrink: 0 }}>● current</span>}
+          </div>
+        )}
+        <div style={{ fontSize: 11, color: 'var(--text3)', marginTop: 2 }}>
+          {proj.board || 'arduino_uno'} · {proj.components?.length ?? 0} components · {formatProjectDate(proj.savedAt)}
+        </div>
+      </div>
+      {renamingProjectId === proj.id ? (
+        <>
+          <Btn color="var(--accent)" onClick={() => handleConfirmRename(proj.id)}>✓</Btn>
+          <Btn onClick={() => setRenamingProjectId(null)}>✕</Btn>
+        </>
+      ) : (
+        <Btn onClick={() => { handleLoadProject(proj); setShowProjectsSidebar(false); }} disabled={isRunning}>Load</Btn>
+      )}
+    </div>
+  );
+}
+
 // ─── Styles (Refactored to map strictly to CSS variables) ───────────────────────
 const S = {
   page: { display: 'flex', flexDirection: 'column', height: '100vh', overflow: 'hidden', background: 'var(--bg)', fontFamily: "'Space Grotesk',sans-serif", color: 'var(--text)' },
@@ -3797,7 +5038,7 @@ const S = {
   logo: { background: 'none', border: 'none', color: 'var(--accent)', fontSize: 16, fontWeight: 700, cursor: 'pointer', fontFamily: 'inherit', display: 'flex', alignItems: 'center', gap: 6 },
   barCenter: { display: 'flex', alignItems: 'center', gap: 8, flex: 1, flexWrap: 'wrap' },
   sel: { background: 'var(--card)', border: '1px solid var(--border)', color: 'var(--text)', padding: '7px 12px', borderRadius: 8, fontFamily: 'inherit', fontSize: 13, cursor: 'pointer' },
-  userChip: { background: 'var(--card)', border: '1px solid var(--border)', padding: '7px 12px', borderRadius: 8, fontSize: 13, color: 'var(--text2)' },
+  userChip: { background: 'var(--card)', border: '1px solid var(--border)', padding: '5px 10px 5px 5px', borderRadius: 20, fontSize: 13, color: 'var(--text2)', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 7, fontFamily: 'inherit', transition: 'background 0.12s' },
   guestBanner: { background: 'rgba(255,145,0,.1)', borderBottom: '1px solid rgba(255,145,0,.25)', color: 'var(--orange)', padding: '8px 20px', fontSize: 13, display: 'flex', alignItems: 'center', flexShrink: 0 },
   bannerBtn: { background: 'none', border: 'none', color: 'var(--accent)', cursor: 'pointer', fontSize: 13, textDecoration: 'underline', fontFamily: 'inherit', padding: 0 },
   bannerCloseBtn: { background: 'none', border: 'none', color: 'var(--orange)', cursor: 'pointer', fontSize: 14, fontFamily: 'inherit', opacity: 0.7, padding: '4px 8px' },
@@ -3807,10 +5048,10 @@ const S = {
   workspace: { display: 'flex', flex: 1, overflow: 'hidden' },
 
   palette: { width: 410, background: 'var(--bg2)', borderRight: '1px solid var(--border)', overflowY: 'auto', padding: '10px 8px', display: 'flex', flexDirection: 'column', gap: 2, flexShrink: 0 },
-  paletteHeader: { fontSize: 11, fontWeight: 700, color: 'var(--text3)', textTransform: 'uppercase', letterSpacing: '.1em', padding: '4px 8px 8px' },
+  paletteHeader: { fontSize: 10, fontWeight: 700, color: 'var(--text3)', textTransform: 'uppercase', letterSpacing: '.1em', padding: '3px 8px 5px' },
   paletteSearch: { background: 'var(--card)', border: '1px solid var(--border)', color: 'var(--text)', padding: '7px 10px', borderRadius: 8, fontFamily: 'inherit', fontSize: 12, width: '100%', marginBottom: 8, outline: 'none', boxSizing: 'border-box' },
   groupName: { fontSize: 10, fontWeight: 700, color: 'var(--text3)', textTransform: 'uppercase', letterSpacing: '.08em', padding: '4px 8px', display: 'flex', alignItems: 'center', gap: 4 },
-  paletteItem: { display: 'flex', alignItems: 'center', gap: 8, padding: '8px 10px', borderRadius: 8, cursor: 'grab', transition: 'all .15s', border: '1px solid transparent', userSelect: 'none' },
+  paletteItem: { display: 'flex', alignItems: 'center', gap: 6, padding: '5px 8px', borderRadius: 7, cursor: 'grab', transition: 'all .15s', border: '1px solid transparent', userSelect: 'none' },
   paletteTip: { marginTop: 'auto', padding: '10px 8px', fontSize: 11, color: 'var(--text3)', lineHeight: 1.6 },
 
   canvas: {
@@ -3847,4 +5088,24 @@ const S = {
   serialBadge: { display: 'inline-block', fontSize: 9, fontWeight: 700, borderRadius: 3, padding: '1px 4px', flexShrink: 0, marginTop: 1 },
   plotterToolbar: { display: 'flex', alignItems: 'center', gap: 8, padding: '6px 10px', borderBottom: '1px solid var(--border)', flexShrink: 0 },
   plotterLegend: { display: 'flex', flexWrap: 'wrap', gap: '4px 16px', padding: '4px 10px', borderBottom: '1px solid var(--border)', flexShrink: 0 },
+
+  // ── New toolbar styles ────────────────────────────────────────────────────
+  squareLogo: { width: 36, height: 36, borderRadius: 8, display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'var(--card)', border: '1px solid var(--border)', flexShrink: 0, cursor: 'default' },
+  fileName: { fontSize: 15, fontWeight: 700, color: 'var(--text)', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 5, padding: '3px 6px', borderRadius: 6, transition: 'background 0.12s', userSelect: 'none', whiteSpace: 'nowrap', maxWidth: 220, overflow: 'hidden', textOverflow: 'ellipsis' },
+  fileNameInput: { fontSize: 15, fontWeight: 700, color: 'var(--text)', background: 'var(--card)', border: '1px solid var(--accent)', borderRadius: 6, padding: '3px 8px', outline: 'none', fontFamily: 'inherit', width: 200 },
+  menuTrigger: { background: 'none', border: 'none', color: 'var(--text3)', cursor: 'pointer', fontSize: 13, fontWeight: 600, fontFamily: 'inherit', padding: '4px 9px', borderRadius: 5, transition: 'background 0.12s, color 0.12s' },
+  menuDropdown: { position: 'absolute', top: 'calc(100% + 4px)', left: 0, minWidth: 160, background: 'var(--bg2)', border: '1px solid var(--border)', borderRadius: 8, boxShadow: '0 6px 24px rgba(0,0,0,.35)', zIndex: 9999, padding: '4px', display: 'flex', flexDirection: 'column', gap: 1 },
+  menuItem: { background: 'none', border: 'none', color: 'var(--text)', cursor: 'pointer', fontSize: 12, fontFamily: 'inherit', padding: '8px 10px', borderRadius: 6, textAlign: 'left', display: 'flex', alignItems: 'center', gap: 8, transition: 'background 0.12s' },
+  viewToggle: { display: 'flex', background: 'var(--card)', border: '1px solid var(--border)', borderRadius: 8, overflow: 'hidden', flexShrink: 0 },
+  viewToggleBtn: { background: 'none', border: 'none', color: 'var(--text3)', cursor: 'pointer', fontSize: 12, fontWeight: 600, fontFamily: 'inherit', padding: '6px 12px', transition: 'background 0.15s, color 0.15s' },
+  viewToggleBtnActive: { background: 'var(--accent)', color: '#fff' },
+
+  // ── My Projects sidebar styles ────────────────────────────────────────────
+  projectsSidebar: { background: 'var(--bg2)', display: 'flex', flexDirection: 'column', flexShrink: 0, overflow: 'hidden', transition: 'width 0.25s cubic-bezier(0.4,0,0.2,1)' },
+  settingsBtn: { display: 'flex', alignItems: 'center', gap: 10, width: '100%', background: 'var(--card)', border: '1px solid var(--border)', color: 'var(--text)', borderRadius: 8, padding: '10px 12px', fontSize: 13, fontFamily: 'inherit', cursor: 'pointer', transition: 'background 0.12s' },
+
+  // ── Switch toggle styles ──────────────────────────────────────────────────
+  switchToggle: { display: 'flex', background: 'var(--card)', border: '1px solid var(--border)', borderRadius: 8, overflow: 'hidden', flexShrink: 0 },
+  switchBtn: { background: 'none', border: 'none', color: 'var(--text3)', cursor: 'pointer', fontSize: 11, fontWeight: 600, fontFamily: 'inherit', padding: '5px 10px', transition: 'background 0.15s, color 0.15s' },
+  switchBtnActive: { background: 'var(--accent)', color: '#fff' },
 }

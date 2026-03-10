@@ -59,6 +59,14 @@ self.onmessage = async (e) => {
                 inst.onEvent(data.event);
             }
         }
+    } else if (data.type === 'PAUSE') {
+        if (runner) {
+            runner.pause();
+        }
+    } else if (data.type === 'RESUME') {
+        if (runner) {
+            runner.resume();
+        }
     } else if (data.type === 'SERIAL_INPUT') {
         if (runner) {
             runner.serialRx(data.data);

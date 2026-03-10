@@ -5,11 +5,12 @@ const COMPILER_URL = import.meta.env.VITE_API_BASE_URL ? `${import.meta.env.VITE
 /**
  * Sends Arduino C++ code to the backend compiler.
  * @param {string} code - The C++ code to compile
- * @returns {Promise<string>} The Intel Hex string
+ * @param {string[]} libraries - Library names from libraries.txt to ensure are installed
+ * @param {string[]} customLibIds - IDs of uploaded custom zip libraries (isolated per-compile)
  */
-export async function compileCode(code) {
+export async function compileCode(code, libraries = [], customLibIds = []) {
     try {
-        const response = await axios.post(`${COMPILER_URL}/compile`, { code });
+        const response = await axios.post(`${COMPILER_URL}/compile`, { code, libraries, customLibIds });
         if (response.data && response.data.hex) {
             return response.data;
         }
@@ -39,19 +40,50 @@ export async function searchLibraries(query) {
 }
 
 /**
- * Installs a library on the backend.
+ * Admin-only: Install a library on the backend server.
  */
 export async function installLibrary(name) {
-    const response = await axios.post(`${COMPILER_URL}/lib-install`, { name });
+    const response = await axios.post(`${COMPILER_URL}/admin/lib-install`, { name });
     return response.data;
 }
 
 /**
- * Uninstalls a library from the backend.
+ * Admin-only: Uninstall a library from the backend.
  */
 export async function uninstallLibrary(name) {
-    const response = await axios.post(`${COMPILER_URL}/lib-uninstall`, { name });
+    const response = await axios.post(`${COMPILER_URL}/admin/lib-uninstall`, { name });
     return response.data;
+}
+
+/**
+ * Upload a custom Arduino library as a zip file (isolated per-compile).
+ * @param {File} zipFile - The zip File object from an <input type="file">
+ * @returns {Promise<{ libId: string, libName: string }>}
+ */
+export async function uploadZipLibrary(zipFile) {
+    return new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = async (e) => {
+            try {
+                // Convert ArrayBuffer to base64
+                const bytes = new Uint8Array(e.target.result);
+                let binary = '';
+                for (let i = 0; i < bytes.byteLength; i++) {
+                    binary += String.fromCharCode(bytes[i]);
+                }
+                const zipBase64 = btoa(binary);
+                const response = await axios.post(`${COMPILER_URL}/lib-upload-zip`, {
+                    zipBase64,
+                    fileName: zipFile.name
+                });
+                resolve(response.data);
+            } catch (err) {
+                reject(err);
+            }
+        };
+        reader.onerror = reject;
+        reader.readAsArrayBuffer(zipFile);
+    });
 }
 
 /**
@@ -64,7 +96,6 @@ export async function approveCustomComponent(componentPayload) {
 
 /**
  * Rejects a specific component submission by its unique submissionId.
- * Uses submissionId (not component id) so only that one upload is removed.
  */
 export async function rejectCustomComponent(submissionId) {
     const response = await axios.delete(`${COMPILER_URL}/admin/components/reject/${submissionId}`);

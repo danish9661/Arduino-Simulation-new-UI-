@@ -125,9 +125,9 @@ export default function AdminPage() {
             validationRaw: comp.validationRaw,
             indexRaw: comp.indexRaw,
         });
-        sessionStorage.setItem(previewKey, payload);
+        localStorage.setItem(previewKey, payload);
         // Store the key name so the simulator tab knows which entry to read
-        sessionStorage.setItem('pendingPreviewKey', previewKey);
+        localStorage.setItem('pendingPreviewKey', previewKey);
         addLog(`Opening simulator preview for ${comp.id}...`, 'info');
         window.open('/simulator', '_blank');
     };

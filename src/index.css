@@ -24,6 +24,9 @@
   --radius-lg: 16px;
   --shadow: 0 4px 24px rgba(0,0,0,0.4);
   --glow: 0 0 20px rgba(0,212,255,0.15);
+  --code-bg: #1a1d27;
+  --code-text: #cdd6f4;
+  --code-gutter: #2d3047;
 }
 
 [data-theme="light"] {
@@ -47,6 +50,9 @@
   --card2: #e6e7eb;
   --shadow: 0 4px 24px rgba(0,0,0,0.08);
   --glow: 0 0 20px rgba(2,132,199,0.15);
+  --code-bg: #f5f7fa;
+  --code-text: #1e2a3a;
+  --code-gutter: #e2e8f0;
 }
 
 html { scroll-behavior: smooth; }
@@ -390,6 +396,7 @@ body {
   animation: spin 0.8s linear infinite;
 }
 @keyframes spin { to { transform: rotate(360deg); } }
+@keyframes motor-spin { 100% { transform: rotate(360deg); } }
 @keyframes pulse {
   0%, 100% { opacity: 1; box-shadow: 0 0 6px var(--green); }
   50% { opacity: 0.5; box-shadow: 0 0 2px var(--green); }
@@ -575,3 +582,87 @@ body {
   background: rgba(255, 68, 68, 0.12) !important;
   color: var(--red) !important;
 }
+
+/* ─── SIMULATOR TOOLBAR MENU ITEMS ─────────────────────────────────────────── */
+.sim-menu-item {
+  display: flex; align-items: center; gap: 8px;
+  width: 100%; text-align: left;
+  background: none; border: none;
+  color: var(--text); cursor: pointer;
+  font-size: 13px; font-family: inherit;
+  padding: 8px 10px; border-radius: 6px;
+  transition: background 0.12s, color 0.12s, transform 0.08s;
+}
+.sim-menu-item:hover:not(:disabled) {
+  background: var(--card);
+  color: var(--accent);
+  transform: translateX(2px);
+}
+.sim-menu-item:disabled { opacity: 0.45; cursor: not-allowed; }
+.sim-menu-item--danger { color: var(--red) !important; }
+.sim-menu-item--danger:hover:not(:disabled) {
+  background: rgba(255,68,68,0.10) !important;
+  transform: translateX(2px);
+}
+
+/* ─── CODE FILE TABS ────────────────────────────────────────────────────────── */
+.code-file-tab:hover { background: var(--card) !important; }
+
+/* Code editor textarea — transparent so the Prism highlighted layer shows through */
+.editor-textarea {
+  background: transparent !important;
+  color: transparent !important;
+  caret-color: var(--code-text) !important;
+  outline: none !important;
+}
+
+/* ─── PRISM SYNTAX HIGHLIGHTING (CODE EDITOR) ──────────────────────────────── */
+/* Base reset — needed since we removed prism-tomorrow.css import */
+code[class*="language-"], pre[class*="language-"] {
+  color: var(--code-text);
+  background: none;
+  font-family: 'JetBrains Mono', 'Fira Code', Consolas, monospace;
+  font-size: 13px;
+  text-align: left;
+  white-space: pre;
+  word-spacing: normal;
+  word-break: normal;
+  line-height: 1.7;
+  tab-size: 4;
+  hyphens: none;
+}
+.token.comment, .token.prolog, .token.doctype, .token.cdata { color: var(--code-token-comment); font-style: italic; }
+.token.punctuation { color: var(--code-token-punct); }
+.token.property, .token.tag, .token.boolean, .token.number, .token.constant, .token.symbol, .token.deleted { color: var(--code-token-number); }
+.token.selector, .token.attr-name, .token.string, .token.char, .token.builtin, .token.inserted { color: var(--code-token-string); }
+.token.operator, .token.entity, .token.url { color: var(--code-token-operator); }
+.token.atrule, .token.attr-value, .token.keyword { color: var(--code-token-keyword); }
+.token.function, .token.class-name { color: var(--code-token-function); }
+.token.regex, .token.important, .token.variable { color: var(--code-token-variable); }
+.token.important, .token.bold { font-weight: bold; }
+.token.italic { font-style: italic; }
+
+/* Dark theme Prism tokens */
+:root {
+  --code-token-comment:  #637777;
+  --code-token-punct:    #89ddff;
+  --code-token-number:   #f78c6c;
+  --code-token-string:   #c3e88d;
+  --code-token-operator: #89ddff;
+  --code-token-keyword:  #c792ea;
+  --code-token-function: #82aaff;
+  --code-token-variable: #f07178;
+}
+
+/* Light theme Prism tokens */
+[data-theme="light"] {
+  --code-token-comment:  #708090;
+  --code-token-punct:    #393a34;
+  --code-token-number:   #905;
+  --code-token-string:   #1a6e1a;
+  --code-token-operator: #9a6e3a;
+  --code-token-keyword:  #07a;
+  --code-token-function: #c0392b;
+  --code-token-variable: #e90;
+}
+.code-left-nav-btn:hover { background: var(--border) !important; color: var(--text) !important; }
